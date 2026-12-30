@@ -30,11 +30,13 @@
 <body>
   <div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
-    <strong>Memuat Peta Jakarta Utara…</strong>
-    <span style="font-size: 12px; opacity: 0.72;">Menyiapkan jalan, gedung 3D &amp; kondisi lalu lintas</span>
+    <strong>Memuat Peta 3D Jakarta Utara…</strong>
+    <span style="font-size: 12px; opacity: 0.72;">Menyiapkan tekstur peta, jalan, kendaraan &amp; orderan</span>
   </div>
 
   <main id="map" aria-label="Peta interaktif Jakarta Utara"></main>
+  <!-- Overlay atmosfer dinamis (Pagi, Siang, Golden Hour, Malam) -->
+  <div id="atmosphereOverlay" class="atmosphere-overlay" aria-hidden="true"></div>
 
   <!-- Toast pemberitahuan -->
   <div id="toast" class="toast glass" role="status" aria-live="polite"></div>
@@ -50,15 +52,27 @@
             <span id="avgTrafficDot" class="traffic-dot" style="background: #16a34a"></span>
             <span id="avgTrafficText">Lalu lintas sedang dimuat…</span>
           </p>
+          <div class="wallet-strip">
+            <span class="wallet-chip">💰 <strong id="earningsValue">Rp 0</strong></span>
+            <span class="wallet-chip">✅ <strong id="ordersDoneValue">0</strong> order</span>
+          </div>
         </div>
       </div>
 
       <div class="center-stack">
         <div id="missionBanner" class="mission-banner glass" hidden>
-          <span aria-hidden="true">📦</span>
-          <span id="missionText">Antar ke JIS</span>
+          <span id="missionPhaseBadge" class="mission-phase pickup">JEMPUT</span>
+          <span id="missionArrow" class="mission-arrow" aria-hidden="true">↑</span>
+          <div class="mission-copy">
+            <span id="missionText" class="mission-text">Menuju Gerbang Ancol</span>
+            <span id="missionSub" class="mission-sub">Budi Santoso • +Rp 18.000</span>
+          </div>
           <span id="missionMeta" class="mission-meta">1.2 km</span>
-          <button id="btnCancelMission" class="btn-secondary" type="button" style="padding: 3px 8px; font-size: 11px;">
+          <span id="missionTimer" class="mission-timer" hidden>01:20</span>
+          <button id="btnAutoDrive" class="btn-auto" type="button" title="Ikuti rute jalan secara otomatis (G)">
+            Auto
+          </button>
+          <button id="btnCancelMission" class="btn-secondary" type="button" style="padding: 4px 8px; font-size: 11px;">
             Batal
           </button>
         </div>
@@ -69,17 +83,25 @@
       </div>
 
       <nav class="top-actions" aria-label="Menu eksplorasi">
+        <button id="btnRoadMode" class="icon-btn active" type="button" title="Kunci kendaraan di jalan nyata & hindari gedung/sungai">
+          <span id="roadModeIcon">🛣️</span>
+          <span id="roadModeLabel">Jalan Asli</span>
+        </button>
+        <button id="btnMapStyle" class="icon-btn" type="button" title="Ganti tekstur peta (Satelit / 3D Kota)">
+          <span id="mapStyleIcon">🗺️</span>
+          <span id="mapStyleLabel">3D Kota</span>
+        </button>
         <button id="btnGarage" class="icon-btn" type="button" title="Pilih kendaraan">
-          <span id="currentVehicleIcon">🛵</span>
-          <span id="currentVehicleName">Ojol</span>
+          <span id="currentVehicleIcon">🚗</span>
+          <span id="currentVehicleName">Mobil</span>
         </button>
         <button id="btnLandmarks" class="icon-btn" type="button" title="Daftar landmark Jakarta Utara">
           <span>📍</span>
           <span>Landmark</span>
           <span id="landmarkCountBadge" class="badge-count">0/12</span>
         </button>
-        <button id="btnMission" class="icon-btn" type="button" title="Ambil misi antar cepat">
-          <span>🎯</span>
+        <button id="btnMission" class="icon-btn accent-btn" type="button" title="Cari orderan jemput / antar">
+          <span>📲</span>
           <span>Orderan</span>
         </button>
         <button id="btnCamera" class="icon-btn active" type="button" title="Ganti sudut kamera (C)">
@@ -92,10 +114,17 @@
     </header>
 
     <footer class="hud-bottom">
-      <section class="drive-panel glass" aria-label="Status kendaraan">
-        <div class="speed-ring">
-          <span id="speedValue" class="speed-num">0</span>
-          <span class="speed-unit">km/j</span>
+      <section class="drive-panel glass" aria-label="Dashboard kendaraan">
+        <div class="speed-gauge">
+          <svg class="speed-svg" viewBox="0 0 80 80" aria-hidden="true">
+            <circle class="gauge-track" cx="40" cy="40" r="34" />
+            <circle id="speedArc" class="gauge-fill" cx="40" cy="40" r="34" />
+          </svg>
+          <div class="speed-center">
+            <span id="speedValue" class="speed-num">0</span>
+            <span class="speed-unit">km/j</span>
+          </div>
+          <span id="gearIndicator" class="gear-pill" aria-label="Posisi gigi">P</span>
         </div>
         <div class="road-info">
           <div id="roadName" class="road-name">Taman Impian Jaya Ancol</div>
@@ -138,10 +167,11 @@
 
       <section class="controls-panel glass" aria-label="Kontrol kemudi">
         <div class="kbd-hints">
-          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Jalan</span>
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Stir</span>
           <span><kbd>Space</kbd> Rem</span>
           <span><kbd>H</kbd> Klakson</span>
           <span><kbd>C</kbd> Kamera</span>
+          <span><kbd>M</kbd> Order</span>
         </div>
         <div class="touch-pad" aria-label="Tombol sentuh kendaraan">
           <button id="touchLeft" class="touch-btn" type="button" aria-label="Belok kiri">◀</button>
@@ -154,6 +184,63 @@
     </footer>
   </div>
 
+  <!-- Dialog Orderan Masuk (Ride-Hailing / Ojol Style) -->
+  <dialog id="orderOfferDialog" closedby="any" aria-labelledby="orderOfferTitle">
+    <div class="dialog-head order-head">
+      <div>
+        <span id="orderTypeBadge" class="order-badge ride">JEMPUT PENUMPANG</span>
+        <h1 id="orderOfferTitle" style="margin-top: 6px;">Orderan Masuk!</h1>
+      </div>
+      <button class="dialog-close" type="button" data-close-dialog="orderOfferDialog" aria-label="Tutup">×</button>
+    </div>
+    <div class="dialog-body">
+      <div class="order-fare-box">
+        <div>
+          <div class="order-fare-label">Estimasi Argo</div>
+          <div id="orderFareAmount" class="order-fare-amount">Rp 24.000</div>
+        </div>
+        <div class="order-fare-right">
+          <span id="orderXpBadge" class="order-xp-pill">+160 XP</span>
+          <span id="orderBonusHint" class="order-bonus-hint">Bonus cepat +Rp 6.000</span>
+        </div>
+      </div>
+
+      <div class="order-route-card">
+        <div class="order-stop">
+          <span class="stop-dot pickup" aria-hidden="true"></span>
+          <div>
+            <div class="stop-label" id="orderPickupLabel">Titik Jemput</div>
+            <div class="stop-name" id="orderPickupName">Taman Impian Jaya Ancol</div>
+          </div>
+        </div>
+        <div class="order-route-line" aria-hidden="true"></div>
+        <div class="order-stop">
+          <span class="stop-dot dropoff" aria-hidden="true"></span>
+          <div>
+            <div class="stop-label" id="orderDropoffLabel">Tujuan Antar</div>
+            <div class="stop-name" id="orderDropoffName">Boulevard Kelapa Gading</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="order-meta-grid">
+        <div class="order-meta-item">
+          <span class="order-meta-k" id="orderPersonLabel">Pelanggan</span>
+          <strong id="orderPersonName">Budi Santoso</strong>
+        </div>
+        <div class="order-meta-item">
+          <span class="order-meta-k">Total Jarak</span>
+          <strong id="orderTotalDist">4.2 km</strong>
+        </div>
+      </div>
+      <div id="orderNoteBox" class="fact-box" style="font-style: italic;">"Titik jemput dekat pintu utama."</div>
+    </div>
+    <div class="dialog-actions">
+      <button id="btnSkipOrder" class="btn-secondary" type="button">Order Lain</button>
+      <button id="btnAcceptOrder" class="btn-primary btn-accept" type="button" autofocus>Terima Orderan</button>
+    </div>
+  </dialog>
+
   <!-- Dialog Garasi Kendaraan -->
   <dialog id="garageDialog" closedby="any" aria-labelledby="garageTitle">
     <div class="dialog-head">
@@ -162,8 +249,7 @@
     </div>
     <div class="dialog-body">
       <p style="margin: 0; font-size: 13px; color: var(--text-muted);">
-        Setiap kendaraan punya rasa berkendara &amp; ketahanan macet yang berbeda.
-        Motor Ojol paling lincah menyelip saat Jl. Yos Sudarso merah!
+        Setiap kendaraan punya bodi, rasa kemudi, ketahanan macet, dan tarif orderan yang berbeda.
       </p>
       <div id="vehicleGrid" class="card-grid"></div>
     </div>

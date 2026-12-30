@@ -4,75 +4,126 @@
 // cukup isi properti `tomtomApiKey` di bawah (gratis daftar di developer.tomtom.com).
 export const CONFIG = {
   center: [106.8615, -6.1285],
-  startPosition: [106.8456, -6.1268], // Mulai dekat Gerbang Ancol / Jl. Lodan
-  startBearing: 90,
+  startPosition: [106.8456, -6.1289], // Langsung di atas aspal Jl. RE Martadinata (depan Ancol)
+  startBearing: 86,
   bounds: [
     [106.69, -6.22], // Southwest (Jakarta Utara + sedikit buffer)
     [107.01, -6.05], // Northeast
   ],
   tomtomApiKey: "", // Opsional: isi dengan API key TomTom Traffic Flow
-  storageKey: "explore_jakut_progress_v1",
+  storageKey: "explore_jakut_progress_v2",
   dayStyleUrl: "https://tiles.openfreemap.org/styles/liberty",
   nightStyleUrl: "https://tiles.openfreemap.org/styles/dark",
+  satelliteTiles:
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  satelliteLabelsTiles:
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+  satellitePlacesTiles:
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
 };
 
 export const VEHICLES = [
+  {
+    id: "mobil",
+    name: "Mobil Kota (SUV)",
+    shortName: "Mobil",
+    icon: "🚗",
+    maxSpeed: 0.00033,
+    accel: 0.00022,
+    brake: 0.00038,
+    turnRate: 102,
+    trafficPenalty: 0.86,
+    displayKmhFactor: 365000,
+    fareMultiplier: 1.35,
+    capacityLabel: "Penumpang / Paket",
+    desc: "Nyaman & kencang di Tol Pelabuhan & PIK, cocok untuk jemput penumpang.",
+    color: "#f59e0b",
+    bodyColor: "#e2e8f0",
+    accentColor: "#0284c7",
+  },
   {
     id: "motor",
     name: "Motor Ojol",
     shortName: "Ojol",
     icon: "🛵",
-    maxSpeed: 0.00028, // deg/sec (~110 km/j skala game)
-    accel: 0.00024,
-    brake: 0.00038,
-    turnRate: 138, // deg/sec
+    maxSpeed: 0.00029,
+    accel: 0.00027,
+    brake: 0.00042,
+    turnRate: 142,
     trafficPenalty: 0.34, // Sangat lincah menyelip saat macet
     displayKmhFactor: 340000,
+    fareMultiplier: 1.0,
+    capacityLabel: "Penumpang / Makanan",
     desc: "Paling lincah menembus kemacetan Yos Sudarso & Boulevard.",
     color: "#16a34a",
+    bodyColor: "#16a34a",
+    accentColor: "#0f172a",
   },
   {
     id: "bajaj",
     name: "Bajaj Biru",
     shortName: "Bajaj",
     icon: "🛺",
-    maxSpeed: 0.00018,
-    accel: 0.00015,
-    brake: 0.0003,
-    turnRate: 155,
+    maxSpeed: 0.00019,
+    accel: 0.00017,
+    brake: 0.00032,
+    turnRate: 158,
     trafficPenalty: 0.55,
     displayKmhFactor: 300000,
+    fareMultiplier: 1.15,
+    capacityLabel: "Penumpang Santai",
     desc: "Ikon klasik Jakarta Utara, putar balik super tajam & santai.",
     color: "#0284c7",
-  },
-  {
-    id: "mobil",
-    name: "Mobil Kota",
-    shortName: "Mobil",
-    icon: "🚗",
-    maxSpeed: 0.00031,
-    accel: 0.0002,
-    brake: 0.00034,
-    turnRate: 108,
-    trafficPenalty: 0.92,
-    displayKmhFactor: 365000,
-    desc: "Kencang di Tol Pelabuhan & PIK, tapi paling terasa saat macet.",
-    color: "#f59e0b",
+    bodyColor: "#0ea5e9",
+    accentColor: "#1e293b",
   },
   {
     id: "truk",
     name: "Truk Kontainer Priok",
     shortName: "Kontainer",
     icon: "🚛",
-    maxSpeed: 0.00021,
-    accel: 0.00009,
-    brake: 0.0002,
+    maxSpeed: 0.00022,
+    accel: 0.0001,
+    brake: 0.00022,
     turnRate: 76,
     trafficPenalty: 1.0,
     displayKmhFactor: 310000,
-    desc: "Raja jalur Tanjung Priok – Marunda, akselerasi berat & mantap.",
+    fareMultiplier: 1.65,
+    capacityLabel: "Kargo & Logistik",
+    desc: "Raja jalur Tanjung Priok – Marunda, bayaran kargo paling tinggi.",
     color: "#dc2626",
+    bodyColor: "#dc2626",
+    accentColor: "#f8fafc",
   },
+];
+
+export const MISSION_CUSTOMERS = [
+  { name: "Budi Santoso", note: "Mau ketemu klien, buru-buru ya Pak!" },
+  { name: "Siti Rahma", note: "Titik jemput dekat pintu utama." },
+  { name: "Kevin Wijaya", note: "Lagi nunggu di lobi sebelah parkir." },
+  { name: "Nadia Putri", note: "Kalau bisa lewat jalur yang lancar ya." },
+  { name: "Pak Hendra", note: "Bawa tas kerja, santai aja asal aman." },
+  { name: "Rina Marlina", note: "Sudah siap di pinggir jalan!" },
+  { name: "Dimas Pratama", note: "Habis nongkrong, mau langsung pulang." },
+  { name: "Dewi Lestari", note: "Ditunggu depan halte ya." },
+];
+
+export const FOOD_ORDERS = [
+  { item: "Seafood Asam Manis", shop: "Bandar Djakarta" },
+  { item: "Bakmi Ayam Spesial", shop: "Kedai Kelapa Gading" },
+  { item: "Es Kopi Susu Aren x3", shop: "Kafe Cove PIK" },
+  { item: "Nasi Goreng Kambing", shop: "Warung Sunter" },
+  { item: "Martabak Coklat Keju", shop: "Martabak Pluit" },
+  { item: "Sate Ayam + Lontong", shop: "Sate Priok Jaya" },
+];
+
+export const PACKAGE_ORDERS = [
+  { item: "Dokumen Pengiriman", sender: "Kantor Logistik Priok" },
+  { item: "Paket Sparepart Express", sender: "Bengkel Sunter" },
+  { item: "Buket Bunga Segar", sender: "Florist Boulevard" },
+  { item: "Kotak Kue Ulang Tahun", sender: "Bakery PIK" },
+  { item: "Oleh-oleh Khas Betawi", sender: "Galeri Marunda" },
+  { item: "Parcel Elektronik", sender: "Mall of Indonesia" },
 ];
 
 export const LANDMARKS = [

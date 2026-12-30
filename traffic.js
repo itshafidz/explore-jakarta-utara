@@ -113,31 +113,34 @@ export class TrafficEngine {
 
   _initAiVehicles() {
     const types = [
-      { kind: "car", color: "#f8fafc", speedMul: 1.0 },
-      { kind: "car", color: "#38bdf8", speedMul: 1.05 },
-      { kind: "motor", color: "#22c55e", speedMul: 1.24 },
-      { kind: "bajaj", color: "#0ea5e9", speedMul: 0.78 },
-      { kind: "bus", color: "#facc15", speedMul: 0.85 },
-      { kind: "truck", color: "#ef4444", speedMul: 0.68 },
+      { kind: "car", sprite: "ai-car-white", color: "#f8fafc", speedMul: 1.0, size: 0.72 },
+      { kind: "car", sprite: "ai-car-blue", color: "#38bdf8", speedMul: 1.08, size: 0.72 },
+      { kind: "car", sprite: "ai-car-silver", color: "#cbd5e1", speedMul: 0.96, size: 0.72 },
+      { kind: "motor", sprite: "ai-motor", color: "#22c55e", speedMul: 1.24, size: 0.56 },
+      { kind: "bajaj", sprite: "ai-bajaj", color: "#0ea5e9", speedMul: 0.78, size: 0.62 },
+      { kind: "bus", sprite: "ai-bus", color: "#facc15", speedMul: 0.82, size: 0.88 },
+      { kind: "truck", sprite: "ai-truck", color: "#ef4444", speedMul: 0.68, size: 0.92 },
     ];
 
     this.aiVehicles = [];
     for (let sIdx = 0; sIdx < this.segments.length; sIdx++) {
       const seg = this.segments[sIdx];
-      const count = seg.len > 0.015 ? 3 : 2;
+      const count = seg.len > 0.014 ? 4 : 2;
       for (let k = 0; k < count; k++) {
         const isPort = seg.profile === "port";
         const typePick =
-          isPort && Math.random() < 0.42
-            ? types[5] // lebih banyak truk kontainer di Priok/Cacing/Marunda
+          isPort && Math.random() < 0.44
+            ? types[6] // lebih banyak truk kontainer di Priok/Cacing/Marunda
             : types[Math.floor(Math.random() * types.length)];
         this.aiVehicles.push({
           segIdx: sIdx,
-          t: Math.random(),
-          dir: Math.random() < 0.5 ? 1 : -1,
+          t: (k + Math.random() * 0.65) / count,
+          dir: k % 2 === 0 ? 1 : -1,
           kind: typePick.kind,
+          sprite: typePick.sprite,
           color: typePick.color,
-          speedMul: typePick.speedMul * (0.85 + Math.random() * 0.3),
+          size: typePick.size,
+          speedMul: typePick.speedMul * (0.86 + Math.random() * 0.28),
         });
       }
     }
@@ -241,13 +244,26 @@ export class TrafficEngine {
       type: "FeatureCollection",
       features: this.aiVehicles.map((v) => {
         const seg = this.segments[v.segIdx];
-        const lng = seg.a[0] + (seg.b[0] - seg.a[0]) * v.t;
-        const lat = seg.a[1] + (seg.b[1] - seg.a[1]) * v.t;
+        const dx = seg.b[0] - seg.a[0];
+        const dy = seg.b[1] - seg.a[1];
+        const segLen = Math.max(0.00001, seg.len);
+        // Geser sedikit ke lajur kiri (arus lalu lintas Indonesia)
+        const nx = -dy / segLen;
+        const ny = dx / segLen;
+        const laneOffset = 0.000075 * v.dir;
+        const lng = seg.a[0] + dx * v.t + nx * laneOffset;
+        const lat = seg.a[1] + dy * v.t + ny * laneOffset;
+        const dirX = dx * v.dir;
+        const dirY = dy * v.dir;
+        const bearing = ((Math.atan2(dirX, dirY) * 180) / Math.PI + 360) % 360;
         return {
           type: "Feature",
           properties: {
             kind: v.kind,
+            sprite: v.sprite,
             color: v.color,
+            size: v.size,
+            bearing: Math.round(bearing),
             radius: v.kind === "bus" || v.kind === "truck" ? 5.2 : v.kind === "motor" ? 2.8 : 3.7,
           },
           geometry: {
@@ -273,5 +289,109 @@ export class TrafficEngine {
       }
     }
     return out;
+  }
+
+  // Bangun rute navigasi mengikuti jaringan koridor jalan utama Jakarta Utara (Dijkstra)
+  buildRouteCoords(fromCoord, toCoord) {
+    const keyOf = (c) => `${c[0].toFixed(4)},${c[1].toFixed(4)}`;
+    const nodes = new Map();
+    const adj = new Map();
+
+    const addNode = (c) => {
+      const k = keyOf(c);
+      if (!nodes.has(k)) {
+        nodes.set(k, c);
+        adj.set(k, []);
+      }
+      return k;
+    };
+
+    const addEdge = (k1, k2, w) => {
+      adj.get(k1).push({ to: k2, w });
+      adj.get(k2).push({ to: k1, w });
+    };
+
+    for (const seg of this.segments) {
+      const ka = addNode(seg.a);
+      const kb = addNode(seg.b);
+      const weight = seg.len * (1 + seg.congestion * 0.45);
+      addEdge(ka, kb, weight);
+    }
+
+    // Hubungkan simpang yang berdekatan antar koridor berbeda (< ~650m)
+    const entries = [...nodes.entries()];
+    for (let i = 0; i < entries.length; i++) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const [k1, c1] = entries[i];
+        const [k2, c2] = entries[j];
+        const d = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]);
+        if (d > 0 && d < 0.0065) {
+          addEdge(k1, k2, d * 1.15);
+        }
+      }
+    }
+
+    const nearestKey = (coord) => {
+      let bestK = null;
+      let bestD = Infinity;
+      for (const [k, c] of nodes.entries()) {
+        const d = Math.hypot(c[0] - coord[0], c[1] - coord[1]);
+        if (d < bestD) {
+          bestD = d;
+          bestK = k;
+        }
+      }
+      return { key: bestK, dist: bestD };
+    };
+
+    const start = nearestKey(fromCoord);
+    const goal = nearestKey(toCoord);
+    const directDist = Math.hypot(toCoord[0] - fromCoord[0], toCoord[1] - fromCoord[1]);
+
+    // Jika sudah sangat dekat, tarik garis langsung
+    if (!start.key || !goal.key || directDist < 0.006 || start.key === goal.key) {
+      return [fromCoord, toCoord];
+    }
+
+    // Dijkstra ringan (node sedikit ~60, < 0.2ms)
+    const distMap = new Map();
+    const prevMap = new Map();
+    const unvisited = new Set(nodes.keys());
+    distMap.set(start.key, 0);
+
+    while (unvisited.size > 0) {
+      let cur = null;
+      let best = Infinity;
+      for (const k of unvisited) {
+        const val = distMap.has(k) ? distMap.get(k) : Infinity;
+        if (val < best) {
+          best = val;
+          cur = k;
+        }
+      }
+      if (!cur || cur === goal.key || best === Infinity) break;
+      unvisited.delete(cur);
+
+      for (const edge of adj.get(cur) || []) {
+        if (!unvisited.has(edge.to)) continue;
+        const alt = best + edge.w;
+        const prev = distMap.has(edge.to) ? distMap.get(edge.to) : Infinity;
+        if (alt < prev) {
+          distMap.set(edge.to, alt);
+          prevMap.set(edge.to, cur);
+        }
+      }
+    }
+
+    const path = [];
+    let step = goal.key;
+    if (!prevMap.has(step)) {
+      return [fromCoord, toCoord];
+    }
+    while (step) {
+      path.unshift(nodes.get(step));
+      step = prevMap.get(step);
+    }
+    return [fromCoord, ...path, toCoord];
   }
 }
