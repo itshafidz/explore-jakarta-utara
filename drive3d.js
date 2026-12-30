@@ -974,7 +974,7 @@ export class Drive3DEngine {
       for (let i = 0; i < cor.coords.length - 1; i++) {
         const [ax, az] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
         const [bx, bz] = this.projector.toXZ(cor.coords[i + 1][0], cor.coords[i + 1][1]);
-        if (Math.hypot(ax, az) > 2400 && Math.hypot(bx, bz) > 2400) continue;
+        if (Math.hypot(ax, az) > 1250 && Math.hypot(bx, bz) > 1250) continue;
         this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.008);
 
         const segLen = Math.hypot(bx - ax, bz - az);

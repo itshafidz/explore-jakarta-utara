@@ -122,19 +122,31 @@ export class TrafficEngine {
       { kind: "truck", sprite: "ai-truck", color: "#ef4444", speedMul: 0.68, size: 0.92 },
     ];
 
+    this.roadSegRanges = new Map();
+    for (let i = 0; i < this.segments.length; i++) {
+      const rid = this.segments[i].roadId;
+      if (!this.roadSegRanges.has(rid)) {
+        this.roadSegRanges.set(rid, { start: i, end: i, profile: this.segments[i].profile });
+      } else {
+        this.roadSegRanges.get(rid).end = i;
+      }
+    }
+
     this.aiVehicles = [];
-    for (let sIdx = 0; sIdx < this.segments.length; sIdx++) {
-      const seg = this.segments[sIdx];
-      const count = seg.len > 0.014 ? 4 : 2;
+    for (const [rid, range] of this.roadSegRanges.entries()) {
+      const segCount = range.end - range.start + 1;
+      const count = 10; // 10 kendaraan per koridor utama (~120 total se-Jakut)
       for (let k = 0; k < count; k++) {
-        const isPort = seg.profile === "port";
+        const isPort = range.profile === "port";
         const typePick =
-          isPort && Math.random() < 0.44
-            ? types[6] // lebih banyak truk kontainer di Priok/Cacing/Marunda
+          isPort && Math.random() < 0.42
+            ? types[6]
             : types[Math.floor(Math.random() * types.length)];
+        const segIdx = range.start + Math.floor((k / count) * segCount);
         this.aiVehicles.push({
-          segIdx: sIdx,
-          t: (k + Math.random() * 0.65) / count,
+          roadId: rid,
+          segIdx,
+          t: Math.random(),
           dir: k % 2 === 0 ? 1 : -1,
           kind: typePick.kind,
           sprite: typePick.sprite,
@@ -161,7 +173,6 @@ export class TrafficEngine {
     let total = 0;
     for (const seg of this.segments) {
       let c = getBaseCongestion(seg.profile, hourOfDay) * seg.baseWeight;
-      // Fluktuasi mikro alami
       c += Math.sin(this.phase * 0.22 + seg.noiseOffset) * 0.06;
 
       let incBonus = 0;
@@ -180,20 +191,31 @@ export class TrafficEngine {
 
     this.averageCongestion = total / Math.max(1, this.segments.length);
 
-    // Gerakkan kendaraan AI sepanjang segmen jalan
+    // Gerakkan kendaraan AI menyusuri segmen-segmen jalan nyata secara berurutan
     for (const v of this.aiVehicles) {
       const seg = this.segments[v.segIdx];
-      const flowFactor = 1.15 - seg.congestion * 0.92; // macet -> lambat
+      const range = this.roadSegRanges.get(v.roadId);
+      const flowFactor = 1.15 - seg.congestion * 0.92;
       const baseDegPerSec = 0.00145 * v.speedMul * Math.max(0.14, flowFactor);
-      const step = (baseDegPerSec * dt) / Math.max(0.002, seg.len);
+      const step = (baseDegPerSec * dt) / Math.max(0.00025, seg.len);
       v.t += v.dir * step;
 
       if (v.t > 1) {
-        v.t = 1;
-        v.dir = -1;
+        if (range && v.segIdx < range.end) {
+          v.segIdx++;
+          v.t = 0;
+        } else {
+          v.t = 1;
+          v.dir = -1;
+        }
       } else if (v.t < 0) {
-        v.t = 0;
-        v.dir = 1;
+        if (range && v.segIdx > range.start) {
+          v.segIdx--;
+          v.t = 1;
+        } else {
+          v.t = 0;
+          v.dir = 1;
+        }
       }
     }
   }
