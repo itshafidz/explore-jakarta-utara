@@ -35,6 +35,14 @@
   </div>
 
   <main id="map" aria-label="Peta interaktif Jakarta Utara"></main>
+  <!-- Stage Full 3D Three.js Driving Mode -->
+  <div id="drive3dStage" class="drive3d-stage" hidden aria-label="Simulasi mengemudi 3D Jakarta Utara">
+    <div id="drive3dStatus" class="drive3d-status glass" hidden>Memuat jalan nyata Jakarta Utara…</div>
+    <div id="drive3dMinimap" class="drive3d-minimap glass" aria-label="Minimap GPS">
+      <canvas id="minimapCanvas" width="148" height="148"></canvas>
+      <span class="minimap-compass" aria-hidden="true">N</span>
+    </div>
+  </div>
   <!-- Overlay atmosfer dinamis (Pagi, Siang, Golden Hour, Malam) -->
   <div id="atmosphereOverlay" class="atmosphere-overlay" aria-hidden="true"></div>
 
@@ -83,6 +91,10 @@
       </div>
 
       <nav class="top-actions" aria-label="Menu eksplorasi">
+        <button id="btn3dDrive" class="icon-btn btn-3d-toggle" type="button" title="Masuk / keluar mode mengemudi Full 3D (V)">
+          <span id="drive3dIcon">🎮</span>
+          <span id="drive3dLabel">3D Drive</span>
+        </button>
         <button id="btnRoadMode" class="icon-btn active" type="button" title="Kunci kendaraan di jalan nyata & hindari gedung/sungai">
           <span id="roadModeIcon">🛣️</span>
           <span id="roadModeLabel">Jalan Asli</span>

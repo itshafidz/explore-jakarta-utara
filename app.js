@@ -364,41 +364,129 @@ class SoundFX {
     this.enabled = false;
     this.ctx = null;
     this.engineOsc = null;
+    this.engineSub = null;
+    this.engineFilter = null;
     this.engineGain = null;
+    this.ambienceGain = null;
+    this.nextDistantHornAt = 0;
+  }
+
+  _initGraph() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    this.ctx = new AudioCtx();
+
+    // Engine SUV (sawtooth terfilter + sub triangle untuk suara mesin halus berisi)
+    this.engineOsc = this.ctx.createOscillator();
+    this.engineSub = this.ctx.createOscillator();
+    this.engineFilter = this.ctx.createBiquadFilter();
+    this.engineGain = this.ctx.createGain();
+    this.engineOsc.type = "sawtooth";
+    this.engineSub.type = "triangle";
+    this.engineOsc.frequency.value = 58;
+    this.engineSub.frequency.value = 29;
+    this.engineFilter.type = "lowpass";
+    this.engineFilter.frequency.value = 220;
+    this.engineGain.gain.value = 0.0001;
+    this.engineOsc.connect(this.engineFilter);
+    this.engineSub.connect(this.engineFilter);
+    this.engineFilter.connect(this.engineGain);
+    this.engineGain.connect(this.ctx.destination);
+    this.engineOsc.start();
+    this.engineSub.start();
+
+    // Ambience kota Jakarta (brown noise lembut disaring = deru aspal & lalu lintas jauh)
+    const bufLen = this.ctx.sampleRate * 3;
+    const buffer = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = (lastOut + 0.02 * white) / 1.02;
+      lastOut = data[i];
+      data[i] *= 2.4;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const ambFilter = this.ctx.createBiquadFilter();
+    ambFilter.type = "bandpass";
+    ambFilter.frequency.value = 240;
+    ambFilter.Q.value = 0.65;
+    this.ambienceGain = this.ctx.createGain();
+    this.ambienceGain.gain.value = 0.0001;
+    noise.connect(ambFilter);
+    ambFilter.connect(this.ambienceGain);
+    this.ambienceGain.connect(this.ctx.destination);
+    noise.start();
+    this.nextDistantHornAt = performance.now() + 9000;
   }
 
   toggle() {
     this.enabled = !this.enabled;
     if (this.enabled && !this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-        this.engineOsc = this.ctx.createOscillator();
-        this.engineGain = this.ctx.createGain();
-        this.engineOsc.type = "triangle";
-        this.engineOsc.frequency.value = 54;
-        this.engineGain.gain.value = 0.001;
-        this.engineOsc.connect(this.engineGain);
-        this.engineGain.connect(this.ctx.destination);
-        this.engineOsc.start();
-      }
+      this._initGraph();
     }
     if (this.enabled && this.ctx?.state === "suspended") {
       this.ctx.resume();
     }
-    if (!this.enabled && this.engineGain && this.ctx) {
-      this.engineGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (!this.enabled) {
+        this.engineGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+        this.ambienceGain?.gain.setTargetAtTime(0.0001, now, 0.08);
+      } else {
+        this.ambienceGain?.gain.setTargetAtTime(0.032, now, 0.25);
+      }
     }
     return this.enabled;
   }
 
-  updateEngine(speedRatio) {
+  updateEngine(speedRatio, is3d = false) {
     if (!this.enabled || !this.ctx || !this.engineOsc || !this.engineGain) return;
     const now = this.ctx.currentTime;
-    const freq = 52 + Math.min(1.2, speedRatio) * 86;
-    const vol = 0.009 + Math.min(1, speedRatio) * 0.018;
-    this.engineOsc.frequency.setTargetAtTime(freq, now, 0.08);
+    const r = Math.min(1.15, Math.max(0, speedRatio));
+    // Pola pergantian gigi otomatis sederhana (1 -> 2 -> 3 -> 4)
+    const gearCycle = (r * 3.2) % 1;
+    const basePitch = 52 + gearCycle * 48 + r * 38;
+    const vol = 0.011 + r * 0.024;
+    this.engineOsc.frequency.setTargetAtTime(basePitch, now, 0.07);
+    this.engineSub.frequency.setTargetAtTime(basePitch * 0.5, now, 0.07);
+    this.engineFilter.frequency.setTargetAtTime(is3d ? 260 + r * 380 : 180 + r * 240, now, 0.08);
     this.engineGain.gain.setTargetAtTime(vol, now, 0.08);
+    this.ambienceGain?.gain.setTargetAtTime(is3d ? 0.045 + r * 0.018 : 0.024, now, 0.2);
+
+    // Klakson jauh suasana Jakarta sesekali
+    if (is3d && performance.now() > this.nextDistantHornAt) {
+      this.nextDistantHornAt = performance.now() + 11000 + Math.random() * 14000;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(360 + Math.random() * 90, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.009, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    }
+  }
+
+  bump() {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
   }
 
   horn() {
@@ -496,7 +584,10 @@ const state = {
   roadLayerIds: [],
   buildingLayerIds: [],
   waterLayerIds: [],
+  is3dMode: false,
 };
+
+let drive3d = null;
 
 const traffic = new TrafficEngine();
 const sfx = new SoundFX();
@@ -520,6 +611,12 @@ const els = {
   btnCancelMission: document.getElementById("btnCancelMission"),
   incidentTicker: document.getElementById("incidentTicker"),
   incidentText: document.getElementById("incidentText"),
+  btn3dDrive: document.getElementById("btn3dDrive"),
+  drive3dIcon: document.getElementById("drive3dIcon"),
+  drive3dLabel: document.getElementById("drive3dLabel"),
+  drive3dStage: document.getElementById("drive3dStage"),
+  drive3dStatus: document.getElementById("drive3dStatus"),
+  minimapCanvas: document.getElementById("minimapCanvas"),
   btnRoadMode: document.getElementById("btnRoadMode"),
   roadModeIcon: document.getElementById("roadModeIcon"),
   roadModeLabel: document.getElementById("roadModeLabel"),
@@ -851,6 +948,7 @@ function triggerBumpFeedback(reason) {
   const now = performance.now();
   if (now - state.lastBumpAt > 360) {
     state.lastBumpAt = now;
+    sfx.bump();
     playerEl.classList.remove("bumped");
     void playerEl.offsetWidth;
     playerEl.classList.add("bumped");
@@ -1176,6 +1274,7 @@ function syncVehicleUI() {
   if (rig) {
     rig.innerHTML = `${buildVehicleSVG(v.id)}<div class="passenger-badge" id="passengerBadge" title="Penumpang / Pesanan aktif">✓</div>`;
   }
+  if (drive3d) drive3d.setVehicle(v.id);
 }
 
 function syncWalletUI() {
@@ -1563,6 +1662,13 @@ function getCameraSettings() {
 }
 
 function toggleCameraMode() {
+  if (state.is3dMode && drive3d) {
+    const label = drive3d.cycleCamera();
+    els.cameraModeLabel.textContent = label;
+    els.btnCamera.classList.add("active");
+    showToast(`🎥 Kamera: ${label}`, 1200);
+    return;
+  }
   const order = ["chase", "cockpit", "top"];
   const idx = order.indexOf(state.cameraMode);
   state.cameraMode = order[(idx + 1) % order.length];
@@ -1578,6 +1684,57 @@ function toggleCameraMode() {
   });
 }
 
+let loading3d = false;
+async function toggle3dMode() {
+  if (loading3d) return;
+  const next = !state.is3dMode;
+
+  if (next && !drive3d) {
+    loading3d = true;
+    showToast("⏳ Memuat engine Full 3D Jakarta Utara…", 4000);
+    try {
+      const mod = await import("./drive3d.js");
+      drive3d = new mod.Drive3DEngine(
+        els.drive3dStage,
+        els.minimapCanvas,
+        els.drive3dStatus
+      );
+      drive3d.setVehicle(getCurrentVehicle().id);
+    } catch (err) {
+      loading3d = false;
+      console.error("Gagal memuat mode 3D:", err);
+      showToast("⚠️ Gagal memuat engine 3D (cek koneksi internet). Tetap di Peta GPS.", 3500);
+      return;
+    }
+    loading3d = false;
+  }
+
+  state.is3dMode = next;
+  els.btn3dDrive.classList.toggle("active", state.is3dMode);
+  els.drive3dIcon.textContent = state.is3dMode ? "🗺️" : "🎮";
+  els.drive3dLabel.textContent = state.is3dMode ? "Peta GPS" : "3D Drive";
+  els.drive3dStage.hidden = !state.is3dMode;
+
+  if (state.is3dMode && drive3d) {
+    drive3d.setVehicle(getCurrentVehicle().id);
+    drive3d.rebuildAround(state.lng, state.lat);
+    els.cameraModeLabel.textContent = drive3d.getCameraLabel();
+    els.btnCamera.classList.add("active");
+    showToast("🎮 Mode Full 3D aktif! Tekan C untuk kamera Luar/Dalam SUV, V kembali ke Peta GPS.", 3600);
+  } else {
+    state.followPlayer = true;
+    const cam = getCameraSettings();
+    els.cameraModeLabel.textContent = cam.label;
+    map.jumpTo({
+      center: [state.lng, state.lat],
+      bearing: state.cameraMode === "top" ? 0 : state.bearing,
+      pitch: cam.pitch,
+      zoom: cam.zoom,
+    });
+    showToast("🗺️ Kembali ke Peta GPS Jakarta Utara.", 1600);
+  }
+}
+
 function triggerHorn() {
   sfx.horn();
   playerEl.classList.remove("honking");
@@ -1587,6 +1744,8 @@ function triggerHorn() {
 }
 
 // Event listeners HUD
+els.btn3dDrive.addEventListener("click", () => toggle3dMode());
+
 function toggleAutoDrive() {
   if (!state.mission || state.routeCoords.length < 2) {
     showToast("Terima orderan dulu untuk memakai mode Auto.");
@@ -1746,6 +1905,9 @@ window.addEventListener("keydown", (e) => {
   if (k === "g") {
     toggleAutoDrive();
   }
+  if (k === "v") {
+    toggle3dMode();
+  }
 });
 
 window.addEventListener("keyup", (e) => {
@@ -1869,7 +2031,7 @@ function tick(now) {
   state.speed = Math.max(-v.maxSpeed * 0.28, state.speed);
 
   const speedRatio = Math.abs(state.speed) / v.maxSpeed;
-  sfx.updateEngine(speedRatio);
+  sfx.updateEngine(speedRatio, state.is3dMode);
 
   // Efek body roll / kemudi visual
   const turnInput = state.autoDrive ? autoTurnInput : (rightInput ? 1 : 0) - (leftInput ? 1 : 0);
@@ -1938,6 +2100,24 @@ function tick(now) {
         pitch: cam.pitch,
       });
     }
+  }
+
+  // Render dunia Full 3D Three.js saat mode 3D Drive aktif
+  if (state.is3dMode && drive3d) {
+    drive3d.renderFrame({
+      lng: state.lng,
+      lat: state.lat,
+      bearing: state.bearing,
+      speed: state.speed,
+      maxSpeed: v.maxSpeed,
+      turnInput,
+      isBraking,
+      simHour: state.simHour,
+      mission: state.mission,
+      routeCoords: state.routeCoords,
+      dt,
+      nowSec: now / 1000,
+    });
   }
 
   if (now - state.lastTrafficPaint > 120) {
