@@ -17,6 +17,15 @@ function makeGeoProjector(originLng, originLat) {
   };
 }
 
+function distToSegment2D(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 0.0001) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+}
+
 // --- Generator Tekstur Prosedural (Canvas, tanpa file eksternal) ---
 function makeAsphaltTexture() {
   const c = document.createElement("canvas");
@@ -24,27 +33,34 @@ function makeAsphaltTexture() {
   c.height = 512;
   const ctx = c.getContext("2d");
 
-  ctx.fillStyle = "#2b3038";
+  ctx.fillStyle = "#262b33";
   ctx.fillRect(0, 0, c.width, c.height);
 
+  // Bekas lintasan ban halus di kedua lajur
+  ctx.fillStyle = "rgba(18, 22, 28, 0.42)";
+  ctx.fillRect(46, 0, 26, c.height);
+  ctx.fillRect(88, 0, 26, c.height);
+  ctx.fillRect(142, 0, 26, c.height);
+  ctx.fillRect(184, 0, 26, c.height);
+
   // Noise butiran aspal realistis
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < 8000; i++) {
     const x = Math.random() * c.width;
     const y = Math.random() * c.height;
-    const v = 35 + Math.floor(Math.random() * 28);
+    const v = 30 + Math.floor(Math.random() * 34);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Garis tepi putih
-  ctx.fillStyle = "rgba(241,245,249,0.78)";
-  ctx.fillRect(10, 0, 5, c.height);
-  ctx.fillRect(c.width - 15, 0, 5, c.height);
+  // Garis tepi putih bersih
+  ctx.fillStyle = "rgba(241,245,249,0.88)";
+  ctx.fillRect(12, 0, 6, c.height);
+  ctx.fillRect(c.width - 18, 0, 6, c.height);
 
-  // Marka tengah putus-putus kuning/putih khas jalan Jakarta
+  // Marka tengah putus-putus kuning khas jalan arteri Jakarta
   ctx.fillStyle = "#facc15";
   for (let y = 0; y < c.height; y += 64) {
-    ctx.fillRect(c.width / 2 - 3, y + 8, 6, 36);
+    ctx.fillRect(c.width / 2 - 4, y + 6, 8, 38);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -54,7 +70,41 @@ function makeAsphaltTexture() {
   return tex;
 }
 
-function makeBuildingTextures() {
+function makeLightPoolTexture(innerColor, midColor) {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+  grad.addColorStop(0, innerColor);
+  grad.addColorStop(0.42, midColor);
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+
+function makeHeadlightBeamTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  const grad = ctx.createLinearGradient(128, 250, 128, 8);
+  grad.addColorStop(0, "rgba(255, 249, 210, 0.72)");
+  grad.addColorStop(0.45, "rgba(254, 240, 138, 0.28)");
+  grad.addColorStop(1, "rgba(254, 240, 138, 0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(96, 256);
+  ctx.lineTo(160, 256);
+  ctx.lineTo(248, 0);
+  ctx.lineTo(8, 0);
+  ctx.closePath();
+  ctx.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+function makeFacadeTexture(style = "apartment", repeatX = 0.055, repeatY = 0.055) {
   const c = document.createElement("canvas");
   c.width = 256;
   c.height = 256;
@@ -65,32 +115,83 @@ function makeBuildingTextures() {
   ec.height = 256;
   const ectx = ec.getContext("2d");
 
-  ctx.fillStyle = "#d6d9df";
-  ctx.fillRect(0, 0, 256, 256);
   ectx.fillStyle = "#000000";
   ectx.fillRect(0, 0, 256, 256);
 
-  // Grid jendela apartemen/ruko Jakarta
-  const cols = 6;
-  const rows = 8;
-  const padX = 10;
-  const padY = 8;
-  const w = (256 - padX * (cols + 1)) / cols;
-  const h = (256 - padY * (rows + 1)) / rows;
+  if (style === "glass") {
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(0, 0, 256, 256);
+    const cols = 8;
+    const rows = 10;
+    const padX = 4;
+    const padY = 4;
+    const w = (256 - padX * (cols + 1)) / cols;
+    const h = (256 - padY * (rows + 1)) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        const x = padX + col * (w + padX);
+        const y = padY + r * (h + padY);
+        const grad = ctx.createLinearGradient(x, y, x, y + h);
+        grad.addColorStop(0, "#334155");
+        grad.addColorStop(1, "#0f172a");
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, w, h);
+        if (Math.random() < 0.44) {
+          ectx.fillStyle = Math.random() < 0.65 ? "#bae6fd" : "#fef08a";
+          ectx.fillRect(x + 1, y + 1, w - 2, h - 2);
+        }
+      }
+    }
+  } else if (style === "ruko") {
+    ctx.fillStyle = "#e2ddd3";
+    ctx.fillRect(0, 0, 256, 256);
+    // Garis lantai & kanopi toko bawah
+    ctx.fillStyle = "#0f766e";
+    ctx.fillRect(0, 184, 256, 16);
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(10, 204, 108, 48);
+    ctx.fillRect(138, 204, 108, 48);
+    ectx.fillStyle = "#fde68a";
+    ectx.fillRect(14, 208, 100, 40);
+    ectx.fillRect(142, 208, 100, 40);
 
-  for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const x = padX + col * (w + padX);
-      const y = padY + r * (h + padY);
-      ctx.fillStyle = "#334155";
-      ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = "rgba(186,230,253,0.32)";
-      ctx.fillRect(x + 2, y + 2, w - 4, h * 0.45);
-
-      if (Math.random() < 0.52) {
-        const warm = Math.random() < 0.72;
-        ectx.fillStyle = warm ? "#fde68a" : "#bae6fd";
-        ectx.fillRect(x + 1, y + 1, w - 2, h - 2);
+    for (let r = 0; r < 2; r++) {
+      const y = 26 + r * 72;
+      for (let col = 0; col < 4; col++) {
+        const x = 18 + col * 58;
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(x, y, 42, 42);
+        if (Math.random() < 0.58) {
+          ectx.fillStyle = "#fcd34d";
+          ectx.fillRect(x + 2, y + 2, 38, 38);
+        }
+      }
+    }
+  } else {
+    // Apartemen / hotel modern
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillRect(0, 0, 256, 256);
+    const cols = 6;
+    const rows = 8;
+    const padX = 10;
+    const padY = 9;
+    const w = (256 - padX * (cols + 1)) / cols;
+    const h = (256 - padY * (rows + 1)) / rows;
+    for (let r = 0; r < rows; r++) {
+      // List balkon beton per lantai
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(0, padY + r * (h + padY) + h, 256, 3);
+      for (let col = 0; col < cols; col++) {
+        const x = padX + col * (w + padX);
+        const y = padY + r * (h + padY);
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = "rgba(186,230,253,0.22)";
+        ctx.fillRect(x + 2, y + 2, w - 4, h * 0.42);
+        if (Math.random() < 0.48) {
+          ectx.fillStyle = Math.random() < 0.78 ? "#fde68a" : "#e0f2fe";
+          ectx.fillRect(x + 1, y + 1, w - 2, h - 2);
+        }
       }
     }
   }
@@ -98,12 +199,16 @@ function makeBuildingTextures() {
   const map = new THREE.CanvasTexture(c);
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(0.055, 0.055);
+  map.repeat.set(repeatX, repeatY);
   const emissiveMap = new THREE.CanvasTexture(ec);
   emissiveMap.wrapS = THREE.RepeatWrapping;
   emissiveMap.wrapT = THREE.RepeatWrapping;
-  emissiveMap.repeat.set(0.055, 0.055);
+  emissiveMap.repeat.set(repeatX, repeatY);
   return { map, emissiveMap };
+}
+
+function makeBuildingTextures() {
+  return makeFacadeTexture("apartment", 0.055, 0.055);
 }
 
 function makeGroundTexture() {
@@ -111,19 +216,19 @@ function makeGroundTexture() {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext("2d");
-  ctx.fillStyle = "#4b5b52";
+  ctx.fillStyle = "#3f4f47";
   ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 4000; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 256;
-    const g = 72 + Math.floor(Math.random() * 34);
-    ctx.fillStyle = `rgb(${g - 10},${g + 4},${g - 6})`;
+    const g = 58 + Math.floor(Math.random() * 34);
+    ctx.fillStyle = `rgb(${g - 8},${g + 4},${g - 4})`;
     ctx.fillRect(x, y, 3, 3);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(90, 90);
+  tex.repeat.set(95, 95);
   return tex;
 }
 
@@ -197,21 +302,22 @@ function buildPlayer3DVehicle(vehicleId) {
     if (isFront) frontSteerGroups.push(steerGroup);
   }
 
+  const beamTex = makeHeadlightBeamTexture();
   function addHeadlightCone(x, y, z) {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(2.6, 14, 16, 1, true),
+    const beam = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 18),
       new THREE.MeshBasicMaterial({
-        color: 0xfef9c3,
+        map: beamTex,
         transparent: true,
-        opacity: 0.08,
-        side: THREE.DoubleSide,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    cone.rotation.x = Math.PI / 2;
-    cone.position.set(x, y - 0.1, z - 7.1);
-    root.add(cone);
-    headCones.push(cone);
+    beam.rotation.x = -Math.PI / 2;
+    beam.position.set(x * 0.72, 0.16, z - 8.8);
+    root.add(beam);
+    headCones.push(beam);
   }
 
   if (vehicleId === "motor") {
@@ -597,18 +703,76 @@ export class Drive3DEngine {
     this.wheelSpin = 0;
     this.steerAngle = 0;
     this.aiCars = [];
+    this.roadSegs = [];
     this.osmLoadedCenters = [];
     this.osmFetching = false;
     this.lastRouteKey = "";
+
+    // 3 set material gedung Jakarta (Apartemen, Menara Kaca, & Ruko)
+    const aptTex = makeFacadeTexture("apartment", 0.055, 0.055);
+    const glassTex = makeFacadeTexture("glass", 0.045, 0.045);
+    const rukoTex = makeFacadeTexture("ruko", 0.08, 0.08);
     this.buildingMat = new THREE.MeshStandardMaterial({
-      map: this.buildingTex.map,
+      map: aptTex.map,
       emissive: 0xffe8a3,
-      emissiveMap: this.buildingTex.emissiveMap,
+      emissiveMap: aptTex.emissiveMap,
       emissiveIntensity: 0.05,
-      roughness: 0.78,
-      metalness: 0.1,
+      roughness: 0.72,
+      metalness: 0.12,
     });
+    this.facadeMats = [
+      this.buildingMat,
+      new THREE.MeshStandardMaterial({
+        map: glassTex.map,
+        emissive: 0xdbeafe,
+        emissiveMap: glassTex.emissiveMap,
+        emissiveIntensity: 0.08,
+        roughness: 0.25,
+        metalness: 0.65,
+      }),
+      new THREE.MeshStandardMaterial({
+        map: rukoTex.map,
+        emissive: 0xfde68a,
+        emissiveMap: rukoTex.emissiveMap,
+        emissiveIntensity: 0.1,
+        roughness: 0.78,
+        metalness: 0.08,
+      }),
+    ];
+    this.roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.92 });
+    this.lampPoolTex = makeLightPoolTexture("rgba(255, 232, 163, 0.52)", "rgba(251, 191, 36, 0.18)");
     this.lampGlowMats = [];
+    this.lampPoolMats = [];
+    this.beaconMats = [];
+
+    // Sky Dome gradien (malam bintang / senja hangat / siang biru cerah)
+    this.skyCanvas = document.createElement("canvas");
+    this.skyCanvas.width = 4;
+    this.skyCanvas.height = 256;
+    this.skyTex = new THREE.CanvasTexture(this.skyCanvas);
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1250, 20, 16),
+      new THREE.MeshBasicMaterial({ map: this.skyTex, side: THREE.BackSide, fog: false })
+    );
+    this.scene.add(this.skyDome);
+    this.lastSkyState = "";
+
+    // Bintang tipis untuk suasana malam Jakarta Utara
+    const starCount = 420;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44;
+      const r = 1120;
+      starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      starPos[i * 3 + 1] = Math.cos(phi) * r + 40;
+      starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.2, transparent: true, opacity: 0, fog: false });
+    this.stars = new THREE.Points(starGeo, this.starMat);
+    this.scene.add(this.stars);
 
     this._onResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -616,6 +780,29 @@ export class Drive3DEngine {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     };
     window.addEventListener("resize", this._onResize);
+  }
+
+  _updateSkyGradient(topColor, midColor, bottomColor, key) {
+    if (this.lastSkyState === key) return;
+    this.lastSkyState = key;
+    const ctx = this.skyCanvas.getContext("2d");
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, topColor);
+    grad.addColorStop(0.45, midColor);
+    grad.addColorStop(0.54, bottomColor);
+    grad.addColorStop(1.0, bottomColor);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 4, 256);
+    this.skyTex.needsUpdate = true;
+  }
+
+  _isClearOfRoads(x, z, margin = 10) {
+    for (let i = 0; i < this.roadSegs.length; i++) {
+      const s = this.roadSegs[i];
+      const d = distToSegment2D(x, z, s.ax, s.az, s.bx, s.bz);
+      if (d < s.halfW + margin) return false;
+    }
+    return true;
   }
 
   setVehicle(vehicleId) {
@@ -660,12 +847,15 @@ export class Drive3DEngine {
       this.trafficGroup.remove(this.trafficGroup.children[0]);
     }
     this.aiCars = [];
+    this.roadSegs = [];
     this.lampGlowMats = [];
+    this.lampPoolMats = [];
+    this.beaconMats = [];
     this.lastRouteKey = "";
 
     // 1. Gambar koridor jalan utama bawaan (langsung tampil di frame 1!)
     this._buildFallbackCorridors();
-    // 2. Bangun blok kota prosedural (gedung & pohon) di sekitar agar kota terasa hidup
+    // 2. Bangun blok kota realistis di KIRI-KANAN jalan (dijamin tidak menabrak jalan!)
     this._buildAmbientCityBlocks();
     // 3. Coba stream data jalan & gedung asli dari OpenStreetMap Overpass API
     this._streamRealOSM(lng, lat);
@@ -676,6 +866,8 @@ export class Drive3DEngine {
     const dz = bz - az;
     const len = Math.hypot(dx, dz);
     if (len < 1.5) return;
+
+    this.roadSegs.push({ ax, az, bx, bz, halfW: width / 2 });
 
     // Group induk memastikan aspal, marka, trotoar, & lampu jalan 100% sejajar!
     const segGroup = new THREE.Group();
@@ -688,67 +880,80 @@ export class Drive3DEngine {
 
     const roadMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.88,
-      metalness: 0.04,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      roughness: 0.78,
+      metalness: 0.08,
     });
+    // Aspal diangkat bersih di y = 0.11 + yBias (di atas slab trotoar!)
     const road = new THREE.Mesh(new THREE.PlaneGeometry(width, len), roadMat);
     road.rotation.x = -Math.PI / 2;
-    road.position.y = 0.08 + yBias;
+    road.position.y = 0.11 + yBias;
     road.receiveShadow = true;
     segGroup.add(road);
 
-    // Trotoar / bahu jalan sejajar tepat di bawah aspal
-    const curbMat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      roughness: 0.92,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    });
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 2.6, 0.1, len + 0.4), curbMat);
-    curb.position.y = 0.01 + yBias * 0.5;
-    segGroup.add(curb);
+    // Base trotoar rendah (top di y = 0.02, tidak pernah menutupi aspal!)
+    const curbBaseMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.94 });
+    const curbBase = new THREE.Mesh(new THREE.BoxGeometry(width + 4.4, 0.08, len + 0.6), curbBaseMat);
+    curbBase.position.y = -0.02 + yBias * 0.5;
+    segGroup.add(curbBase);
 
-    // Lampu jalan sejajar di tepi trotoar
-    if (addLamps && len > 38) {
-      const steps = Math.min(7, Math.floor(len / 46));
-      const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
+    // Kerb beton raised kiri & kanan
+    const kerbMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+    const kerbGeo = new THREE.BoxGeometry(0.45, 0.18, len);
+    const kerbL = new THREE.Mesh(kerbGeo, kerbMat);
+    kerbL.position.set(-(width / 2 + 0.24), 0.12 + yBias, 0);
+    const kerbR = kerbL.clone();
+    kerbR.position.x = width / 2 + 0.24;
+    segGroup.add(kerbL, kerbR);
+
+    // Lampu jalan lengan lengkung + kolam cahaya hangat di aspal saat malam
+    if (addLamps && len > 40) {
+      const steps = Math.min(8, Math.floor(len / 44));
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.35 });
       const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const poolMat = new THREE.MeshBasicMaterial({
+        map: this.lampPoolTex,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
       this.lampGlowMats.push(bulbMat);
+      this.lampPoolMats.push(poolMat);
 
       for (let i = 1; i <= steps; i++) {
         const zLocal = -len / 2 + (len * i) / (steps + 1);
         const side = i % 2 === 0 ? 1 : -1;
-        const xLocal = (width / 2 + 1.0) * side;
+        const xLocal = (width / 2 + 1.2) * side;
 
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 6.2, 6), poleMat);
-        pole.position.set(xLocal, 3.1, zLocal);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.15, 6.6, 8), poleMat);
+        pole.position.set(xLocal, 3.3, zLocal);
         segGroup.add(pole);
 
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), bulbMat);
-        bulb.position.set(xLocal - side * 0.65, 6.1, zLocal);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.12), poleMat);
+        arm.position.set(xLocal - side * 0.72, 6.5, zLocal);
+        segGroup.add(arm);
+
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), bulbMat);
+        bulb.position.set(xLocal - side * 1.45, 6.35, zLocal);
         segGroup.add(bulb);
+
+        // Kolam cahaya hangat di aspal tepat di bawah lampu jalan
+        const pool = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(xLocal - side * 2.2, 0.13 + yBias, zLocal);
+        segGroup.add(pool);
       }
     }
 
     this.worldGroup.add(segGroup);
 
-    // Tutup persimpangan melingkar di kedua ujung agar tikungan mulus tanpa celah segitiga
-    const capMat = new THREE.MeshStandardMaterial({
-      color: 0x2b3038,
-      roughness: 0.9,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
+    // Tutup persimpangan melingkar di kedua ujung agar tikungan mulus
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.85 });
     const capGeo = new THREE.CylinderGeometry(width / 2, width / 2, 0.04, 16);
     const capA = new THREE.Mesh(capGeo, capMat);
-    capA.position.set(ax, 0.055 + yBias, az);
+    capA.position.set(ax, 0.08 + yBias, az);
     const capB = capA.clone();
-    capB.position.set(bx, 0.055 + yBias, bz);
+    capB.position.set(bx, 0.08 + yBias, bz);
     this.worldGroup.add(capA, capB);
   }
 
@@ -770,11 +975,10 @@ export class Drive3DEngine {
         const [ax, az] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
         const [bx, bz] = this.projector.toXZ(cor.coords[i + 1][0], cor.coords[i + 1][1]);
         if (Math.hypot(ax, az) > 2400 && Math.hypot(bx, bz) > 2400) continue;
-        // yBias mikro per koridor menghindari z-fighting di simpang
-        this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.004);
+        this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.008);
 
         const segLen = Math.hypot(bx - ax, bz - az);
-        if (this.aiCars.length < 24 && segLen > 80) {
+        if (this.aiCars.length < 28 && segLen > 80) {
           const pick = roadChoices[Math.floor(Math.random() * roadChoices.length)];
           const mesh = buildAiCar3D(pick.kind, pick.color);
           this.trafficGroup.add(mesh);
@@ -794,51 +998,145 @@ export class Drive3DEngine {
     }
   }
 
-  _buildAmbientCityBlocks() {
-    // Pohon tropis di sekitar koridor awal supaya tidak terasa gersang
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x713f12, roughness: 0.9 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 });
+  _addStylizedTree(x, z, trunkMat, leafMatA, leafMatB) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 4.2, 7), trunkMat);
+    trunk.position.y = 2.1;
+    g.add(trunk);
+    const crown1 = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 7), leafMatA);
+    crown1.position.set(0, 4.8, 0);
+    crown1.scale.y = 0.85;
+    const crown2 = new THREE.Mesh(new THREE.SphereGeometry(1.5, 7, 6), leafMatB);
+    crown2.position.set(1.1, 4.3, 0.7);
+    const crown3 = new THREE.Mesh(new THREE.SphereGeometry(1.4, 7, 6), leafMatA);
+    crown3.position.set(-1.0, 4.5, -0.6);
+    g.add(crown1, crown2, crown3);
+    this.worldGroup.add(g);
+  }
 
-    for (let i = 0; i < 65; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 42 + Math.random() * 480;
-      const tx = Math.cos(ang) * dist;
-      const tz = Math.sin(ang) * dist;
+  _addDetailedBuilding(x, z, yaw, styleIdx) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = yaw;
 
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 4.5, 6), trunkMat);
-      trunk.position.set(tx, 2.25, tz);
-      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(2.8 + Math.random() * 1.4, 0), leafMat);
-      canopy.position.set(tx, 5.4, tz);
-      this.worldGroup.add(trunk, canopy);
+    const baseMat = this.facadeMats[styleIdx % this.facadeMats.length];
+    const mat = baseMat.clone();
+    if (mat.map) {
+      mat.map = mat.map.clone();
+      mat.map.needsUpdate = true;
+      mat.map.repeat.set(1, 1);
+    }
+    if (mat.emissiveMap) {
+      mat.emissiveMap = mat.emissiveMap.clone();
+      mat.emissiveMap.needsUpdate = true;
+      mat.emissiveMap.repeat.set(1, 1);
     }
 
-    // Gedung siluet & blok kota Jakarta Utara
-    this.fallbackBuildingsGroup = new THREE.Group();
-    const boxBuildingMat = new THREE.MeshStandardMaterial({
-      map: this.buildingTex.map.clone(),
-      emissive: 0xffe8a3,
-      emissiveMap: this.buildingTex.emissiveMap.clone(),
-      emissiveIntensity: 0.08,
-      roughness: 0.78,
-    });
-    boxBuildingMat.map.repeat.set(1, 1);
-    boxBuildingMat.map.needsUpdate = true;
-    boxBuildingMat.emissiveMap.repeat.set(1, 1);
-    boxBuildingMat.emissiveMap.needsUpdate = true;
-    this.fallbackBuildingMat = boxBuildingMat;
+    const bodyGroup = new THREE.Group();
+    if (styleIdx === 1) {
+      // Menara kaca bertingkat dengan lampu beacon merah di puncak
+      const w = 22 + Math.random() * 14;
+      const d = 18 + Math.random() * 12;
+      const h = 34 + Math.random() * 34;
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(w + 6, 7.5, d + 6), [mat, mat, this.roofMat, this.roofMat, mat, mat]);
+      podium.position.y = 3.75;
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [mat, mat, this.roofMat, this.roofMat, mat, mat]);
+      tower.position.y = h / 2;
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 6, d * 0.72), [mat, mat, this.roofMat, this.roofMat, mat, mat]);
+      crown.position.y = h + 3;
+      bodyGroup.add(podium, tower, crown);
 
-    for (let i = 0; i < 90; i++) {
+      const beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), beaconMat);
+      beacon.position.y = h + 7.2;
+      bodyGroup.add(beacon);
+      this.beaconMats.push(beaconMat);
+    } else if (styleIdx === 2) {
+      // Deretan ruko khas Jakarta Utara (rendah & memanjang)
+      const w = 22 + Math.random() * 10;
+      const d = 11 + Math.random() * 4;
+      const h = 8.5 + Math.random() * 3.5;
+      const shop = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [mat, mat, this.roofMat, this.roofMat, mat, mat]);
+      shop.position.y = h / 2;
+      bodyGroup.add(shop);
+    } else {
+      // Apartemen / hotel modern bertingkat
+      const w = 18 + Math.random() * 14;
+      const d = 14 + Math.random() * 10;
+      const h = 18 + Math.random() * 20;
+      const apt = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [mat, mat, this.roofMat, this.roofMat, mat, mat]);
+      apt.position.y = h / 2;
+      bodyGroup.add(apt);
+    }
+
+    g.add(bodyGroup);
+    return { group: g, mat };
+  }
+
+  _buildAmbientCityBlocks() {
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.92 });
+    const leafMatA = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 });
+    const leafMatB = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 });
+
+    this.fallbackBuildingsGroup = new THREE.Group();
+    this.fallbackBuildingMats = [];
+
+    // Tempatkan deretan gedung & pohon SEJAJAR di kiri-kanan koridor jalan (dijamin 100% bebas jalan!)
+    let bldPlaced = 0;
+    let treePlaced = 0;
+    for (const s of this.roadSegs) {
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const len = Math.hypot(dx, dz);
+      if (len < 30 || Math.hypot(s.ax, s.az) > 1050) continue;
+      const nx = -dz / len;
+      const nz = dx / len;
+      const yaw = Math.atan2(dx, dz);
+
+      const slots = Math.min(8, Math.floor(len / 54));
+      for (let i = 1; i <= slots; i++) {
+        const t = i / (slots + 1);
+        for (const side of [-1, 1]) {
+          // Pohon rindang di pinggir trotoar
+          if (treePlaced < 95 && Math.random() < 0.72) {
+            const tx = s.ax + dx * t + nx * (s.halfW + 5.2) * side;
+            const tz = s.az + dz * t + nz * (s.halfW + 5.2) * side;
+            if (this._isClearOfRoads(tx, tz, 4.2)) {
+              this._addStylizedTree(tx, tz, trunkMat, leafMatA, leafMatB);
+              treePlaced++;
+            }
+          }
+
+          // Gedung di belakang jalur hijau/trotoar (clearance ketat >= 24m dari tepi jalan)
+          if (bldPlaced < 110 && Math.random() < 0.78) {
+            const styleIdx = Math.random() < 0.28 ? 1 : Math.random() < 0.56 ? 2 : 0;
+            const setback = styleIdx === 1 ? 30 + Math.random() * 14 : 23 + Math.random() * 10;
+            const bx = s.ax + dx * t + nx * (s.halfW + setback) * side;
+            const bz = s.az + dz * t + nz * (s.halfW + setback) * side;
+            if (this._isClearOfRoads(bx, bz, 16)) {
+              const built = this._addDetailedBuilding(bx, bz, yaw + Math.PI / 2, styleIdx);
+              this.fallbackBuildingsGroup.add(built.group);
+              this.fallbackBuildingMats.push(built.mat);
+              bldPlaced++;
+            }
+          }
+        }
+      }
+    }
+
+    // Tambahkan beberapa gedung skyline jauh di sekeliling horizon (aman di luar jalan!)
+    for (let i = 0; i < 45; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 68 + Math.random() * 520;
+      const dist = 260 + Math.random() * 440;
       const bx = Math.cos(ang) * dist;
       const bz = Math.sin(ang) * dist;
-      const w = 14 + Math.random() * 24;
-      const d = 14 + Math.random() * 24;
-      const h = 8 + Math.random() * (dist > 220 ? 48 : 22);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), boxBuildingMat);
-      b.position.set(bx, h / 2, bz);
-      this.fallbackBuildingsGroup.add(b);
+      if (!this._isClearOfRoads(bx, bz, 26)) continue;
+      const built = this._addDetailedBuilding(bx, bz, Math.random() * Math.PI, Math.random() < 0.55 ? 1 : 0);
+      this.fallbackBuildingsGroup.add(built.group);
+      this.fallbackBuildingMats.push(built.mat);
     }
+
     this.worldGroup.add(this.fallbackBuildingsGroup);
   }
 
@@ -991,58 +1289,85 @@ export class Drive3DEngine {
     }
   }
 
-  _updateLighting(hour) {
+  _updateLighting(hour, nowSec = 0) {
     const h = ((hour % 24) + 24) % 24;
-    let sky = 0x9bd2f5;
+    let fogHex = 0xcfe8fb;
     let sunIntensity = 1.35;
     let sunColor = 0xfffbeb;
-    let hemiIntensity = 0.85;
-    let fogDensity = 0.0018;
+    let hemiIntensity = 0.92;
+    let fogDensity = 0.0014;
     let isNight = false;
     let windowGlow = 0.04;
+    let poolAlpha = 0;
 
     if (h >= 19 || h < 5.3) {
-      // Malam Jakarta
-      sky = 0x0b1220;
-      sunIntensity = 0.25;
-      sunColor = 0x64748b;
-      hemiIntensity = 0.35;
-      fogDensity = 0.0028;
+      // Malam Jakarta yang atmosferik & tetap jelas terbaca
+      this._updateSkyGradient("#020617", "#0f172a", "#1e293b", "night");
+      fogHex = 0x162033;
+      sunIntensity = 0.42;
+      sunColor = 0x94a3b8;
+      hemiIntensity = 0.56;
+      fogDensity = 0.0019;
       isNight = true;
-      windowGlow = 1.25;
+      windowGlow = 1.35;
+      poolAlpha = 0.62;
+      this.starMat.opacity = 0.78;
     } else if (h >= 16.6 && h < 19) {
       // Golden Hour / Senja Jakarta Utara
-      sky = 0xf59e56;
-      sunIntensity = 1.05;
+      this._updateSkyGradient("#1e3a8a", "#c2410c", "#fdba74", "golden");
+      fogHex = 0xd98a5f;
+      sunIntensity = 1.1;
       sunColor = 0xfdba74;
-      hemiIntensity = 0.62;
-      fogDensity = 0.0022;
+      hemiIntensity = 0.7;
+      fogDensity = 0.0016;
       isNight = h >= 17.8;
-      windowGlow = 0.62;
+      windowGlow = 0.7;
+      poolAlpha = isNight ? 0.42 : 0.14;
+      this.starMat.opacity = h >= 18.2 ? 0.3 : 0;
     } else if (h >= 5.3 && h < 7.2) {
       // Pagi / Fajar
-      sky = 0xfbd38d;
-      sunIntensity = 0.9;
+      this._updateSkyGradient("#38bdf8", "#93c5fd", "#fde68a", "dawn");
+      fogHex = 0xe8d5b7;
+      sunIntensity = 0.95;
       sunColor = 0xfef3c7;
-      hemiIntensity = 0.68;
-      windowGlow = 0.35;
+      hemiIntensity = 0.76;
+      windowGlow = 0.32;
+      poolAlpha = 0.1;
+      this.starMat.opacity = 0;
+    } else {
+      // Siang Cerah
+      this._updateSkyGradient("#0284c7", "#7dd3fc", "#e0f2fe", "day");
+      fogHex = 0xdbeafe;
+      this.starMat.opacity = 0;
     }
 
-    this.scene.background.setHex(sky);
-    this.scene.fog.color.setHex(sky);
+    this.scene.background.setHex(fogHex);
+    this.scene.fog.color.setHex(fogHex);
     this.scene.fog.density = fogDensity;
     this.sunLight.intensity = sunIntensity;
     this.sunLight.color.setHex(sunColor);
     this.hemiLight.intensity = hemiIntensity;
     this.buildingMat.emissiveIntensity = windowGlow;
-    if (this.fallbackBuildingMat) this.fallbackBuildingMat.emissiveIntensity = windowGlow;
+    if (this.facadeMats) {
+      for (const fm of this.facadeMats) fm.emissiveIntensity = windowGlow;
+    }
+    if (this.fallbackBuildingMats) {
+      for (const fm of this.fallbackBuildingMats) fm.emissiveIntensity = windowGlow;
+    }
 
-    const headPower = isNight ? 2.6 : 0;
-    const coneAlpha = isNight ? 0.14 : 0;
+    const headPower = isNight ? 2.4 : 0;
+    const beamAlpha = isNight ? 0.56 : 0;
     for (const l of this.playerVehicle.headLights) l.intensity = headPower;
-    for (const c of this.playerVehicle.headCones) c.material.opacity = coneAlpha;
+    for (const c of this.playerVehicle.headCones) c.material.opacity = beamAlpha;
     for (const bm of this.lampGlowMats) {
       bm.color.setHex(isNight ? 0xfef08a : 0xcbd5e1);
+    }
+    for (const pm of this.lampPoolMats) {
+      pm.opacity = poolAlpha;
+    }
+    const blinkOn = Math.sin(nowSec * 3.5) > 0.25;
+    for (const bm of this.beaconMats) {
+      bm.color.setHex(isNight && blinkOn ? 0xff4d4d : 0x7f1d1d);
     }
   }
 
@@ -1171,8 +1496,10 @@ export class Drive3DEngine {
       car.mesh.rotation.y = heading + Math.PI;
     }
 
-    // Pencahayaan siang/senja/malam + rute + beacon
-    this._updateLighting(simHour);
+    // Pencahayaan siang/senja/malam + sky dome + rute + beacon
+    this.skyDome.position.set(x, 0, z);
+    this.stars.position.set(x, 0, z);
+    this._updateLighting(simHour, nowSec);
     this._syncRouteAndBeacon(routeCoords, mission, nowSec);
 
     // Posisikan kamera (Luar Dekat / Luar Jauh / Dalam SUV Kokpit / Kap Mesin)
