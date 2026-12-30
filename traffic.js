@@ -1,0 +1,277 @@
+import { ROAD_CORRIDORS, INCIDENT_TEMPLATES } from "./data.js";
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function distToSegmentSq(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (dx === 0 && dy === 0) return (px - x1) ** 2 + (py - y1) ** 2;
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy), 0, 1);
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return (px - cx) ** 2 + (py - cy) ** 2;
+}
+
+// Hitung tingkat kemacetan (0.08 lancar -> 0.98 macet total) berdasarkan profil jalan & jam WIB
+function getBaseCongestion(profile, hour) {
+  const h = ((hour % 24) + 24) % 24;
+  // Fungsi puncak Gaussian sederhana
+  const peak = (center, width, height) =>
+    height * Math.exp(-((h - center) ** 2) / (2 * width * width));
+
+  switch (profile) {
+    case "toll":
+      return (
+        0.16 +
+        peak(8.0, 1.5, 0.56) +
+        peak(13.0, 1.6, 0.25) +
+        peak(18.0, 1.9, 0.68) +
+        peak(21.0, 1.2, 0.16)
+      );
+    case "arterial":
+      return (
+        0.18 +
+        peak(8.2, 1.7, 0.58) +
+        peak(12.5, 1.5, 0.32) +
+        peak(17.8, 2.0, 0.72) +
+        peak(20.8, 1.3, 0.22)
+      );
+    case "port":
+      return (
+        0.22 +
+        peak(9.5, 2.2, 0.42) +
+        peak(14.0, 2.8, 0.54) +
+        peak(17.5, 1.8, 0.48) +
+        peak(22.0, 2.0, 0.2)
+      );
+    case "boulevard":
+      return (
+        0.14 +
+        peak(8.5, 1.3, 0.34) +
+        peak(12.8, 1.5, 0.46) +
+        peak(18.5, 1.8, 0.62) +
+        peak(21.2, 1.5, 0.36)
+      );
+    case "leisure":
+      return (
+        0.1 +
+        peak(10.5, 1.8, 0.22) +
+        peak(16.8, 1.9, 0.54) +
+        peak(20.0, 1.8, 0.48)
+      );
+    default:
+      return 0.25;
+  }
+}
+
+export function getTrafficLabel(level) {
+  if (level >= 0.74) return { text: "Macet Total", short: "Macet", color: "#dc2626" };
+  if (level >= 0.52) return { text: "Padat Merayap", short: "Padat", color: "#f97316" };
+  if (level >= 0.34) return { text: "Ramai Lancar", short: "Ramai", color: "#eab308" };
+  return { text: "Lancar Jaya", short: "Lancar", color: "#16a34a" };
+}
+
+export class TrafficEngine {
+  constructor() {
+    this.segments = [];
+    this.aiVehicles = [];
+    this.activeIncidents = [];
+    this.phase = 0;
+    this.lastIncidentSwitch = -999;
+
+    this._initSegments();
+    this._initAiVehicles();
+    this.update(17.5, 0); // default state awal (sore ramai)
+  }
+
+  _initSegments() {
+    this.segments = [];
+    for (const road of ROAD_CORRIDORS) {
+      for (let i = 0; i < road.coords.length - 1; i++) {
+        const a = road.coords[i];
+        const b = road.coords[i + 1];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        this.segments.push({
+          id: `${road.id}_${i}`,
+          roadId: road.id,
+          roadName: road.name,
+          profile: road.profile,
+          segIndex: i,
+          baseWeight: road.baseWeight,
+          a,
+          b,
+          len,
+          noiseOffset: (i * 1.7 + road.name.length * 0.43) % 6.28,
+          congestion: 0.25,
+          incidentBonus: 0,
+        });
+      }
+    }
+  }
+
+  _initAiVehicles() {
+    const types = [
+      { kind: "car", color: "#f8fafc", speedMul: 1.0 },
+      { kind: "car", color: "#38bdf8", speedMul: 1.05 },
+      { kind: "motor", color: "#22c55e", speedMul: 1.24 },
+      { kind: "bajaj", color: "#0ea5e9", speedMul: 0.78 },
+      { kind: "bus", color: "#facc15", speedMul: 0.85 },
+      { kind: "truck", color: "#ef4444", speedMul: 0.68 },
+    ];
+
+    this.aiVehicles = [];
+    for (let sIdx = 0; sIdx < this.segments.length; sIdx++) {
+      const seg = this.segments[sIdx];
+      const count = seg.len > 0.015 ? 3 : 2;
+      for (let k = 0; k < count; k++) {
+        const isPort = seg.profile === "port";
+        const typePick =
+          isPort && Math.random() < 0.42
+            ? types[5] // lebih banyak truk kontainer di Priok/Cacing/Marunda
+            : types[Math.floor(Math.random() * types.length)];
+        this.aiVehicles.push({
+          segIdx: sIdx,
+          t: Math.random(),
+          dir: Math.random() < 0.5 ? 1 : -1,
+          kind: typePick.kind,
+          color: typePick.color,
+          speedMul: typePick.speedMul * (0.85 + Math.random() * 0.3),
+        });
+      }
+    }
+  }
+
+  update(hourOfDay, dt) {
+    this.phase += dt;
+
+    // Ganti kejadian lalu lintas tiap ~22 detik
+    if (this.phase - this.lastIncidentSwitch > 22) {
+      this.lastIncidentSwitch = this.phase;
+      const shuffled = [...INCIDENT_TEMPLATES].sort(() => Math.random() - 0.5);
+      // Malam hari (23:00–05:00) kejadian lebih sedikit
+      const count = hourOfDay >= 23 || hourOfDay < 5 ? 1 : 2;
+      this.activeIncidents = shuffled.slice(0, count);
+    }
+
+    let total = 0;
+    for (const seg of this.segments) {
+      let c = getBaseCongestion(seg.profile, hourOfDay) * seg.baseWeight;
+      // Fluktuasi mikro alami
+      c += Math.sin(this.phase * 0.22 + seg.noiseOffset) * 0.06;
+
+      let incBonus = 0;
+      for (const inc of this.activeIncidents) {
+        if (inc.roadId === seg.roadId && Math.abs(inc.segIndex - seg.segIndex) <= 1) {
+          incBonus = Math.max(
+            incBonus,
+            inc.segIndex === seg.segIndex ? inc.severity : inc.severity * 0.55
+          );
+        }
+      }
+      seg.incidentBonus = incBonus;
+      seg.congestion = clamp(c + incBonus, 0.08, 0.98);
+      total += seg.congestion;
+    }
+
+    this.averageCongestion = total / Math.max(1, this.segments.length);
+
+    // Gerakkan kendaraan AI sepanjang segmen jalan
+    for (const v of this.aiVehicles) {
+      const seg = this.segments[v.segIdx];
+      const flowFactor = 1.15 - seg.congestion * 0.92; // macet -> lambat
+      const baseDegPerSec = 0.00145 * v.speedMul * Math.max(0.14, flowFactor);
+      const step = (baseDegPerSec * dt) / Math.max(0.002, seg.len);
+      v.t += v.dir * step;
+
+      if (v.t > 1) {
+        v.t = 1;
+        v.dir = -1;
+      } else if (v.t < 0) {
+        v.t = 0;
+        v.dir = 1;
+      }
+    }
+  }
+
+  getTrafficAt(lng, lat) {
+    let bestDistSq = Infinity;
+    let bestSeg = null;
+    for (const seg of this.segments) {
+      const dSq = distToSegmentSq(lng, lat, seg.a[0], seg.a[1], seg.b[0], seg.b[1]);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSeg = seg;
+      }
+    }
+    const dist = Math.sqrt(bestDistSq);
+    // Hanya kena efek traffic jika dekat koridor utama (~420m)
+    if (!bestSeg || dist > 0.0042) {
+      return { congestion: 0.14, roadName: "Jalan Lokal / Area Bebas", dist };
+    }
+    return {
+      congestion: bestSeg.congestion,
+      roadName: bestSeg.roadName,
+      dist,
+    };
+  }
+
+  getLinesGeoJSON() {
+    return {
+      type: "FeatureCollection",
+      features: this.segments.map((seg) => ({
+        type: "Feature",
+        properties: {
+          id: seg.id,
+          roadName: seg.roadName,
+          congestion: Number(seg.congestion.toFixed(2)),
+          color: getTrafficLabel(seg.congestion).color,
+        },
+        geometry: {
+          type: "LineString",
+          coordinates: [seg.a, seg.b],
+        },
+      })),
+    };
+  }
+
+  getAiVehiclesGeoJSON() {
+    return {
+      type: "FeatureCollection",
+      features: this.aiVehicles.map((v) => {
+        const seg = this.segments[v.segIdx];
+        const lng = seg.a[0] + (seg.b[0] - seg.a[0]) * v.t;
+        const lat = seg.a[1] + (seg.b[1] - seg.a[1]) * v.t;
+        return {
+          type: "Feature",
+          properties: {
+            kind: v.kind,
+            color: v.color,
+            radius: v.kind === "bus" || v.kind === "truck" ? 5.2 : v.kind === "motor" ? 2.8 : 3.7,
+          },
+          geometry: {
+            type: "Point",
+            coordinates: [lng, lat],
+          },
+        };
+      }),
+    };
+  }
+
+  getActiveIncidentCoords() {
+    const out = [];
+    for (const inc of this.activeIncidents) {
+      const seg = this.segments.find(
+        (s) => s.roadId === inc.roadId && s.segIndex === inc.segIndex
+      );
+      if (seg) {
+        out.push({
+          ...inc,
+          coords: [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2],
+        });
+      }
+    }
+    return out;
+  }
+}

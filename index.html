@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Explore Jakarta Utara — Peta 3D &amp; Traffic Interaktif</title>
+  <meta
+    name="description"
+    content="Game eksplorasi web-based Jakarta Utara dengan peta nyata, gedung 3D, simulasi kemacetan jam sibuk WIB, landmark ikonik, dan misi antar cepat."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230284c7'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='34'%3E%F0%9F%A7%AD%3C/text%3E%3C/svg%3E"
+  />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <link
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <strong>Memuat Peta Jakarta Utara…</strong>
+    <span style="font-size: 12px; opacity: 0.72;">Menyiapkan jalan, gedung 3D &amp; kondisi lalu lintas</span>
+  </div>
+
+  <main id="map" aria-label="Peta interaktif Jakarta Utara"></main>
+
+  <!-- Toast pemberitahuan -->
+  <div id="toast" class="toast glass" role="status" aria-live="polite"></div>
+
+  <!-- HUD Overlay -->
+  <div class="hud-layer">
+    <header class="hud-row">
+      <div class="brand-card glass">
+        <div class="brand-mark" aria-hidden="true">🧭</div>
+        <div class="brand-text">
+          <h1>Explore Jakarta Utara</h1>
+          <p class="brand-sub">
+            <span id="avgTrafficDot" class="traffic-dot" style="background: #16a34a"></span>
+            <span id="avgTrafficText">Lalu lintas sedang dimuat…</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="center-stack">
+        <div id="missionBanner" class="mission-banner glass" hidden>
+          <span aria-hidden="true">📦</span>
+          <span id="missionText">Antar ke JIS</span>
+          <span id="missionMeta" class="mission-meta">1.2 km</span>
+          <button id="btnCancelMission" class="btn-secondary" type="button" style="padding: 3px 8px; font-size: 11px;">
+            Batal
+          </button>
+        </div>
+        <div id="incidentTicker" class="incident-ticker glass" hidden>
+          <span style="color: #dc2626" aria-hidden="true">●</span>
+          <span id="incidentText">Info lalu lintas…</span>
+        </div>
+      </div>
+
+      <nav class="top-actions" aria-label="Menu eksplorasi">
+        <button id="btnGarage" class="icon-btn" type="button" title="Pilih kendaraan">
+          <span id="currentVehicleIcon">🛵</span>
+          <span id="currentVehicleName">Ojol</span>
+        </button>
+        <button id="btnLandmarks" class="icon-btn" type="button" title="Daftar landmark Jakarta Utara">
+          <span>📍</span>
+          <span>Landmark</span>
+          <span id="landmarkCountBadge" class="badge-count">0/12</span>
+        </button>
+        <button id="btnMission" class="icon-btn" type="button" title="Ambil misi antar cepat">
+          <span>🎯</span>
+          <span>Orderan</span>
+        </button>
+        <button id="btnCamera" class="icon-btn active" type="button" title="Ganti sudut kamera (C)">
+          <span id="cameraModeLabel">3D Chase</span>
+        </button>
+        <button id="btnSound" class="icon-btn" type="button" title="Suara mesin & klakson">
+          <span id="soundIcon">🔇</span>
+        </button>
+      </nav>
+    </header>
+
+    <footer class="hud-bottom">
+      <section class="drive-panel glass" aria-label="Status kendaraan">
+        <div class="speed-ring">
+          <span id="speedValue" class="speed-num">0</span>
+          <span class="speed-unit">km/j</span>
+        </div>
+        <div class="road-info">
+          <div id="roadName" class="road-name">Taman Impian Jaya Ancol</div>
+          <div class="road-status">
+            <span id="roadTrafficDot" class="traffic-dot" style="background: #16a34a"></span>
+            <span id="roadTrafficText">Lancar Jaya</span>
+          </div>
+          <div class="xp-row">
+            <span>XP <strong id="xpValue">0</strong></span>
+            <span>Jarak <strong id="distValue">0.0 km</strong></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="time-panel glass" aria-label="Kontrol waktu dan simulasi lalu lintas">
+        <div class="time-top">
+          <span>Simulasi Jam WIB</span>
+          <span id="clockDisplay" class="time-clock">17:30</span>
+          <button id="btnSyncWib" class="time-sync-btn" type="button" title="Sinkronkan dengan jam Jakarta saat ini">
+            Live WIB
+          </button>
+        </div>
+        <input
+          id="timeSlider"
+          class="time-slider"
+          type="range"
+          min="0"
+          max="23.95"
+          step="0.05"
+          value="17.5"
+          aria-label="Atur jam simulasi lalu lintas WIB"
+        />
+        <div class="legend-row">
+          <span class="legend-item"><span class="traffic-dot" style="background: #16a34a"></span>Lancar</span>
+          <span class="legend-item"><span class="traffic-dot" style="background: #eab308"></span>Ramai</span>
+          <span class="legend-item"><span class="traffic-dot" style="background: #f97316"></span>Padat</span>
+          <span class="legend-item"><span class="traffic-dot" style="background: #dc2626"></span>Macet</span>
+        </div>
+      </section>
+
+      <section class="controls-panel glass" aria-label="Kontrol kemudi">
+        <div class="kbd-hints">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Jalan</span>
+          <span><kbd>Space</kbd> Rem</span>
+          <span><kbd>H</kbd> Klakson</span>
+          <span><kbd>C</kbd> Kamera</span>
+        </div>
+        <div class="touch-pad" aria-label="Tombol sentuh kendaraan">
+          <button id="touchLeft" class="touch-btn" type="button" aria-label="Belok kiri">◀</button>
+          <button id="touchDown" class="touch-btn" type="button" aria-label="Rem atau mundur">▼</button>
+          <button id="touchUp" class="touch-btn" type="button" aria-label="Gas">▲</button>
+          <button id="touchRight" class="touch-btn" type="button" aria-label="Belok kanan">▶</button>
+          <button id="touchHorn" class="touch-btn" type="button" aria-label="Klakson">📣</button>
+        </div>
+      </section>
+    </footer>
+  </div>
+
+  <!-- Dialog Garasi Kendaraan -->
+  <dialog id="garageDialog" closedby="any" aria-labelledby="garageTitle">
+    <div class="dialog-head">
+      <h1 id="garageTitle">Pilih Kendaraan</h1>
+      <button class="dialog-close" type="button" data-close-dialog="garageDialog" aria-label="Tutup">×</button>
+    </div>
+    <div class="dialog-body">
+      <p style="margin: 0; font-size: 13px; color: var(--text-muted);">
+        Setiap kendaraan punya rasa berkendara &amp; ketahanan macet yang berbeda.
+        Motor Ojol paling lincah menyelip saat Jl. Yos Sudarso merah!
+      </p>
+      <div id="vehicleGrid" class="card-grid"></div>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn-primary" type="button" data-close-dialog="garageDialog">Siap Jalan</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog Daftar Landmark -->
+  <dialog id="landmarksDialog" closedby="any" aria-labelledby="landmarksTitle">
+    <div class="dialog-head">
+      <h1 id="landmarksTitle">Landmark Jakarta Utara</h1>
+      <button class="dialog-close" type="button" data-close-dialog="landmarksDialog" aria-label="Tutup">×</button>
+    </div>
+    <div class="dialog-body">
+      <p style="margin: 0; font-size: 13px; color: var(--text-muted);">
+        Dekati titik lokasi di peta untuk membuka landmark &amp; dapat XP. Kamu juga bisa langsung lompat (fast travel) ke area mana saja.
+      </p>
+      <div id="landmarkList" class="landmark-list"></div>
+    </div>
+    <div class="dialog-actions">
+      <button id="btnResetProgress" class="btn-secondary" type="button">Reset Progres</button>
+      <button class="btn-primary" type="button" data-close-dialog="landmarksDialog">Tutup</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog Info Landmark (saat ditemukan atau diklik) -->
+  <dialog id="landmarkDetailDialog" closedby="any" aria-labelledby="detailTitle">
+    <div class="dialog-head">
+      <h1 id="detailTitle">Landmark</h1>
+      <button class="dialog-close" type="button" data-close-dialog="landmarkDetailDialog" aria-label="Tutup">×</button>
+    </div>
+    <div class="dialog-body">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <div id="detailIcon" style="font-size: 38px;">📍</div>
+        <div>
+          <div id="detailCategory" style="font-size: 11.5px; font-weight: 700; color: var(--accent);"></div>
+          <div id="detailDistrict" style="font-size: 13px; color: var(--text-muted);"></div>
+        </div>
+      </div>
+      <p id="detailDesc" style="margin: 0; font-size: 13.5px; line-height: 1.55;"></p>
+      <div id="detailFact" class="fact-box"></div>
+    </div>
+    <div class="dialog-actions">
+      <button id="btnDetailTeleport" class="btn-secondary" type="button">Lompat ke Sini</button>
+      <button class="btn-primary" type="button" data-close-dialog="landmarkDetailDialog">Oke, Mantap</button>
+    </div>
+  </dialog>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
