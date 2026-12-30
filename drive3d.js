@@ -98,9 +98,11 @@ function makeBuildingTextures() {
   const map = new THREE.CanvasTexture(c);
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(0.055, 0.055);
   const emissiveMap = new THREE.CanvasTexture(ec);
   emissiveMap.wrapS = THREE.RepeatWrapping;
   emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.repeat.set(0.055, 0.055);
   return { map, emissiveMap };
 }
 
@@ -669,59 +671,85 @@ export class Drive3DEngine {
     this._streamRealOSM(lng, lat);
   }
 
-  _addRoadSegment(ax, az, bx, bz, width = 11.5, addLamps = true) {
+  _addRoadSegment(ax, az, bx, bz, width = 11.5, addLamps = true, yBias = 0) {
     const dx = bx - ax;
     const dz = bz - az;
     const len = Math.hypot(dx, dz);
     if (len < 1.5) return;
 
+    // Group induk memastikan aspal, marka, trotoar, & lampu jalan 100% sejajar!
+    const segGroup = new THREE.Group();
+    segGroup.position.set((ax + bx) / 2, 0, (az + bz) / 2);
+    segGroup.rotation.y = Math.atan2(dx, dz); // +Z lokal mengarah persis dari A -> B
+
     const tex = this.asphaltTex.clone();
     tex.needsUpdate = true;
     tex.repeat.set(1, Math.max(1, len / 14));
 
-    const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, len),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.04 })
-    );
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(width, len), roadMat);
     road.rotation.x = -Math.PI / 2;
-    road.rotation.z = -Math.atan2(dx, dz);
-    road.position.set((ax + bx) / 2, 0.06, (az + bz) / 2);
+    road.position.y = 0.08 + yBias;
     road.receiveShadow = true;
-    this.worldGroup.add(road);
+    segGroup.add(road);
 
-    // Trotoar pinggir jalan
-    const curb = new THREE.Mesh(
-      new THREE.BoxGeometry(width + 2.6, 0.14, len),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.9 })
-    );
-    curb.rotation.y = Math.atan2(dx, dz);
-    curb.position.set((ax + bx) / 2, -0.02, (az + bz) / 2);
-    this.worldGroup.add(curb);
+    // Trotoar / bahu jalan sejajar tepat di bawah aspal
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.92,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 2.6, 0.1, len + 0.4), curbMat);
+    curb.position.y = 0.01 + yBias * 0.5;
+    segGroup.add(curb);
 
-    // Lampu jalan & pohon sepanjang jalan besar
-    if (addLamps && len > 35) {
-      const steps = Math.min(8, Math.floor(len / 42));
-      const nx = -dz / len;
-      const nz = dx / len;
+    // Lampu jalan sejajar di tepi trotoar
+    if (addLamps && len > 38) {
+      const steps = Math.min(7, Math.floor(len / 46));
       const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
       const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
       this.lampGlowMats.push(bulbMat);
 
       for (let i = 1; i <= steps; i++) {
-        const t = i / (steps + 1);
+        const zLocal = -len / 2 + (len * i) / (steps + 1);
         const side = i % 2 === 0 ? 1 : -1;
-        const lx = ax + dx * t + nx * (width / 2 + 1.4) * side;
-        const lz = az + dz * t + nz * (width / 2 + 1.4) * side;
+        const xLocal = (width / 2 + 1.0) * side;
 
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 6.2, 6), poleMat);
-        pole.position.set(lx, 3.1, lz);
-        this.worldGroup.add(pole);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 6.2, 6), poleMat);
+        pole.position.set(xLocal, 3.1, zLocal);
+        segGroup.add(pole);
 
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), bulbMat);
-        bulb.position.set(lx - nx * side * 0.65, 6.1, lz - nz * side * 0.65);
-        this.worldGroup.add(bulb);
+        bulb.position.set(xLocal - side * 0.65, 6.1, zLocal);
+        segGroup.add(bulb);
       }
     }
+
+    this.worldGroup.add(segGroup);
+
+    // Tutup persimpangan melingkar di kedua ujung agar tikungan mulus tanpa celah segitiga
+    const capMat = new THREE.MeshStandardMaterial({
+      color: 0x2b3038,
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const capGeo = new THREE.CylinderGeometry(width / 2, width / 2, 0.04, 16);
+    const capA = new THREE.Mesh(capGeo, capMat);
+    capA.position.set(ax, 0.055 + yBias, az);
+    const capB = capA.clone();
+    capB.position.set(bx, 0.055 + yBias, bz);
+    this.worldGroup.add(capA, capB);
   }
 
   _buildFallbackCorridors() {
@@ -734,16 +762,17 @@ export class Drive3DEngine {
       { kind: "truck", color: 0xdc2626 },
     ];
 
+    let corIdx = 0;
     for (const cor of ROAD_CORRIDORS) {
+      corIdx++;
       const w = cor.profile === "toll" ? 16 : cor.profile === "arterial" ? 13.5 : 11;
       for (let i = 0; i < cor.coords.length - 1; i++) {
         const [ax, az] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
         const [bx, bz] = this.projector.toXZ(cor.coords[i + 1][0], cor.coords[i + 1][1]);
-        // Hanya render segmen yang cukup dekat (< 2400 m) supaya ringan
         if (Math.hypot(ax, az) > 2400 && Math.hypot(bx, bz) > 2400) continue;
-        this._addRoadSegment(ax, az, bx, bz, w, true);
+        // yBias mikro per koridor menghindari z-fighting di simpang
+        this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.004);
 
-        // Tambah kendaraan AI 3D di segmen dekat
         const segLen = Math.hypot(bx - ax, bz - az);
         if (this.aiCars.length < 24 && segLen > 80) {
           const pick = roadChoices[Math.floor(Math.random() * roadChoices.length)];
@@ -783,9 +812,22 @@ export class Drive3DEngine {
       this.worldGroup.add(trunk, canopy);
     }
 
-    // Gedung siluet jauh / blok kota cadangan (sebelum data OSM Overpass tiba)
+    // Gedung siluet & blok kota Jakarta Utara
     this.fallbackBuildingsGroup = new THREE.Group();
-    for (let i = 0; i < 85; i++) {
+    const boxBuildingMat = new THREE.MeshStandardMaterial({
+      map: this.buildingTex.map.clone(),
+      emissive: 0xffe8a3,
+      emissiveMap: this.buildingTex.emissiveMap.clone(),
+      emissiveIntensity: 0.08,
+      roughness: 0.78,
+    });
+    boxBuildingMat.map.repeat.set(1, 1);
+    boxBuildingMat.map.needsUpdate = true;
+    boxBuildingMat.emissiveMap.repeat.set(1, 1);
+    boxBuildingMat.emissiveMap.needsUpdate = true;
+    this.fallbackBuildingMat = boxBuildingMat;
+
+    for (let i = 0; i < 90; i++) {
       const ang = Math.random() * Math.PI * 2;
       const dist = 68 + Math.random() * 520;
       const bx = Math.cos(ang) * dist;
@@ -793,7 +835,7 @@ export class Drive3DEngine {
       const w = 14 + Math.random() * 24;
       const d = 14 + Math.random() * 24;
       const h = 8 + Math.random() * (dist > 220 ? 48 : 22);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.buildingMat);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), boxBuildingMat);
       b.position.set(bx, h / 2, bz);
       this.fallbackBuildingsGroup.add(b);
     }
@@ -808,8 +850,7 @@ export class Drive3DEngine {
       this.statusEl.textContent = "Memuat jalan & gedung 3D asli Jakarta Utara…";
     }
 
-    const radius = 520;
-    const query = `[out:json][timeout:12];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|service)$"](around:${radius},${lat.toFixed(5)},${lng.toFixed(5)});way["building"](around:380,${lat.toFixed(5)},${lng.toFixed(5)}););out geom 260;`;
+    const query = `[out:json][timeout:14];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential)$"](around:480,${lat.toFixed(5)},${lng.toFixed(5)});way["building"](around:360,${lat.toFixed(5)},${lng.toFixed(5)}););out geom;`;
 
     try {
       const res = await fetch("https://overpass-api.de/api/interpreter", {
@@ -821,11 +862,7 @@ export class Drive3DEngine {
       const data = await res.json();
       const elements = data?.elements || [];
 
-      if (elements.length > 0 && this.fallbackBuildingsGroup) {
-        this.worldGroup.remove(this.fallbackBuildingsGroup);
-        this.fallbackBuildingsGroup = null;
-      }
-
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
       let roadCount = 0;
       let bldCount = 0;
 
@@ -833,7 +870,7 @@ export class Drive3DEngine {
         const geom = el.geometry;
         if (!Array.isArray(geom) || geom.length < 2) continue;
 
-        if (el.tags?.highway && roadCount < 110) {
+        if (el.tags?.highway && roadCount < 140) {
           roadCount++;
           const hw = el.tags.highway;
           const w =
@@ -846,12 +883,13 @@ export class Drive3DEngine {
                   : hw === "tertiary"
                     ? 8.5
                     : 6.5;
+          const yBias = hw === "motorway" || hw === "trunk" ? 0.03 : hw === "primary" ? 0.02 : 0.01;
           for (let i = 0; i < geom.length - 1; i++) {
             const [ax, az] = this.projector.toXZ(geom[i].lon, geom[i].lat);
             const [bx, bz] = this.projector.toXZ(geom[i + 1].lon, geom[i + 1].lat);
-            this._addRoadSegment(ax, az, bx, bz, w, w >= 10);
+            this._addRoadSegment(ax, az, bx, bz, w, w >= 10, yBias);
           }
-        } else if (el.tags?.building && bldCount < 150) {
+        } else if (el.tags?.building && bldCount < 220) {
           bldCount++;
           const shape = new THREE.Shape();
           for (let i = 0; i < geom.length; i++) {
@@ -863,9 +901,15 @@ export class Drive3DEngine {
           const height = Math.max(5, Math.min(72, levels * 3.8));
           const extrude = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
           extrude.rotateX(-Math.PI / 2);
-          const mesh = new THREE.Mesh(extrude, this.buildingMat);
+          const mesh = new THREE.Mesh(extrude, [roofMat, this.buildingMat]);
           this.worldGroup.add(mesh);
         }
+      }
+
+      // Hanya sembunyikan gedung fallback jika data gedung OSM asli benar-benar banyak!
+      if (bldCount >= 25 && this.fallbackBuildingsGroup) {
+        this.worldGroup.remove(this.fallbackBuildingsGroup);
+        this.fallbackBuildingsGroup = null;
       }
 
       if (this.statusEl) {
@@ -904,23 +948,28 @@ export class Drive3DEngine {
         const lineMat = new THREE.LineBasicMaterial({ color, linewidth: 3 });
         this.routeGroup.add(new THREE.Line(lineGeo, lineMat));
 
-        // Pita bercahaya di atas aspal supaya jelas terlihat dari dalam & belakang SUV
+        // Pita bercahaya sejajar di atas aspal memakai parent Group yaw (tidak menyilang!)
         const ribbonMat = new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.65,
+          opacity: 0.72,
           side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         });
         for (let i = 0; i < pts.length - 1; i++) {
           const a = pts[i];
           const b = pts[i + 1];
           const len = a.distanceTo(b);
           if (len < 1) continue;
-          const seg = new THREE.Mesh(new THREE.PlaneGeometry(1.4, len), ribbonMat);
+          const rg = new THREE.Group();
+          rg.position.set((a.x + b.x) / 2, 0.28, (a.z + b.z) / 2);
+          rg.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+          const seg = new THREE.Mesh(new THREE.PlaneGeometry(1.5, len), ribbonMat);
           seg.rotation.x = -Math.PI / 2;
-          seg.rotation.z = -Math.atan2(b.x - a.x, b.z - a.z);
-          seg.position.set((a.x + b.x) / 2, 0.24, (a.z + b.z) / 2);
-          this.routeGroup.add(seg);
+          rg.add(seg);
+          this.routeGroup.add(rg);
         }
       }
     }
@@ -986,6 +1035,7 @@ export class Drive3DEngine {
     this.sunLight.color.setHex(sunColor);
     this.hemiLight.intensity = hemiIntensity;
     this.buildingMat.emissiveIntensity = windowGlow;
+    if (this.fallbackBuildingMat) this.fallbackBuildingMat.emissiveIntensity = windowGlow;
 
     const headPower = isNight ? 2.6 : 0;
     const coneAlpha = isNight ? 0.14 : 0;
