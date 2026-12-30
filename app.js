@@ -1693,7 +1693,7 @@ async function toggle3dMode() {
     loading3d = true;
     showToast("⏳ Memuat engine Full 3D Jakarta Utara…", 4000);
     try {
-      const mod = await import("./drive3d.js");
+      const mod = await import("./drive3d.js?v=3");
       drive3d = new mod.Drive3DEngine(
         els.drive3dStage,
         els.minimapCanvas,

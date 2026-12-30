@@ -1389,19 +1389,37 @@ export class Drive3DEngine {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Gambar koridor jalan
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
-    ctx.lineWidth = 2;
-    for (const cor of ROAD_CORRIDORS) {
-      ctx.beginPath();
-      for (let i = 0; i < cor.coords.length; i++) {
-        const [rx, rz] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
-        const mx = (rx - px) * scale;
-        const my = (rz - pz) * scale;
-        if (i === 0) ctx.moveTo(mx, my);
-        else ctx.lineTo(mx, my);
+    // Gambar ruas jalan 3D yang benar-benar dirender (termasuk jalan OSM asli) agar 1:1 dengan dunia 3D
+    if (this.roadSegs.length > 0) {
+      ctx.strokeStyle = "rgba(203, 213, 225, 0.72)";
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < this.roadSegs.length; i++) {
+        const s = this.roadSegs[i];
+        const mx1 = (s.ax - px) * scale;
+        const my1 = (s.az - pz) * scale;
+        const mx2 = (s.bx - px) * scale;
+        const my2 = (s.bz - pz) * scale;
+        if (Math.abs(mx1) > w && Math.abs(mx2) > w) continue;
+        if (Math.abs(my1) > h && Math.abs(my2) > h) continue;
+        ctx.beginPath();
+        ctx.moveTo(mx1, my1);
+        ctx.lineTo(mx2, my2);
+        ctx.stroke();
       }
-      ctx.stroke();
+    } else {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+      ctx.lineWidth = 2;
+      for (const cor of ROAD_CORRIDORS) {
+        ctx.beginPath();
+        for (let i = 0; i < cor.coords.length; i++) {
+          const [rx, rz] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
+          const mx = (rx - px) * scale;
+          const my = (rz - pz) * scale;
+          if (i === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        }
+        ctx.stroke();
+      }
     }
 
     // Gambar rute orderan aktif
