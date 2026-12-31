@@ -861,13 +861,14 @@ export class Drive3DEngine {
     this._streamRealOSM(lng, lat);
   }
 
-  _addRoadSegment(ax, az, bx, bz, width = 11.5, addLamps = true, yBias = 0) {
+  _addRoadSegment(ax, az, bx, bz, width = 11.5, addLamps = true, yBias = 0, baseY = 0) {
     const dx = bx - ax;
     const dz = bz - az;
     const len = Math.hypot(dx, dz);
     if (len < 1.5) return;
 
-    this.roadSegs.push({ ax, az, bx, bz, halfW: width / 2 });
+    const isElevated = baseY > 0.5;
+    this.roadSegs.push({ ax, az, bx, bz, halfW: width / 2, elevated: isElevated, baseY });
 
     // Group induk memastikan aspal, marka, trotoar, & lampu jalan 100% sejajar!
     const segGroup = new THREE.Group();
@@ -883,27 +884,55 @@ export class Drive3DEngine {
       roughness: 0.78,
       metalness: 0.08,
     });
-    // Aspal diangkat bersih di y = 0.11 + yBias (di atas slab trotoar!)
     const road = new THREE.Mesh(new THREE.PlaneGeometry(width, len), roadMat);
     road.rotation.x = -Math.PI / 2;
-    road.position.y = 0.11 + yBias;
+    road.position.y = baseY + 0.11 + yBias;
     road.receiveShadow = true;
     segGroup.add(road);
 
-    // Base trotoar rendah (top di y = 0.02, tidak pernah menutupi aspal!)
-    const curbBaseMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.94 });
-    const curbBase = new THREE.Mesh(new THREE.BoxGeometry(width + 4.4, 0.08, len + 0.6), curbBaseMat);
-    curbBase.position.y = -0.02 + yBias * 0.5;
-    segGroup.add(curbBase);
+    if (isElevated) {
+      // Dek beton tebal Jalan Layang (Tol Wiyoto Wiyono / Tol Pelabuhan)
+      const deckMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 });
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(width + 1.8, 1.15, len + 0.6), deckMat);
+      deck.position.y = baseY - 0.48 + yBias;
+      segGroup.add(deck);
 
-    // Kerb beton raised kiri & kanan
-    const kerbMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
-    const kerbGeo = new THREE.BoxGeometry(0.45, 0.18, len);
-    const kerbL = new THREE.Mesh(kerbGeo, kerbMat);
-    kerbL.position.set(-(width / 2 + 0.24), 0.12 + yBias, 0);
-    const kerbR = kerbL.clone();
-    kerbR.position.x = width / 2 + 0.24;
-    segGroup.add(kerbL, kerbR);
+      // Pagar pembatas beton (Jersey barrier) kiri & kanan di atas tol layang
+      const barrierMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 });
+      const barrierGeo = new THREE.BoxGeometry(0.55, 1.05, len + 0.3);
+      const bL = new THREE.Mesh(barrierGeo, barrierMat);
+      bL.position.set(-(width / 2 + 0.55), baseY + 0.55 + yBias, 0);
+      const bR = bL.clone();
+      bR.position.x = width / 2 + 0.55;
+      segGroup.add(bL, bR);
+
+      // Tiang beton T-pier penyangga sampai ke tanah (y = 0)
+      const pierMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
+      const pierCount = Math.max(1, Math.floor(len / 46));
+      for (let p = 0; p < pierCount; p++) {
+        const zLocal = pierCount === 1 ? 0 : -len * 0.42 + (len * 0.84 * p) / (pierCount - 1);
+        const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, baseY - 0.8, 2.2), pierMat);
+        col.position.set(0, (baseY - 0.8) / 2, zLocal);
+        const capBeam = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 0.9, 2.6), pierMat);
+        capBeam.position.set(0, baseY - 1.1, zLocal);
+        segGroup.add(col, capBeam);
+      }
+    } else {
+      // Base trotoar rendah jalan bawah (top di y = 0.02, tidak pernah menutupi aspal!)
+      const curbBaseMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.94 });
+      const curbBase = new THREE.Mesh(new THREE.BoxGeometry(width + 4.4, 0.08, len + 0.6), curbBaseMat);
+      curbBase.position.y = -0.02 + yBias * 0.5;
+      segGroup.add(curbBase);
+
+      // Kerb beton raised kiri & kanan
+      const kerbMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+      const kerbGeo = new THREE.BoxGeometry(0.45, 0.18, len);
+      const kerbL = new THREE.Mesh(kerbGeo, kerbMat);
+      kerbL.position.set(-(width / 2 + 0.24), 0.12 + yBias, 0);
+      const kerbR = kerbL.clone();
+      kerbR.position.x = width / 2 + 0.24;
+      segGroup.add(kerbL, kerbR);
+    }
 
     // Lampu jalan lengan lengkung + kolam cahaya hangat di aspal saat malam
     if (addLamps && len > 40) {
@@ -923,24 +952,23 @@ export class Drive3DEngine {
       for (let i = 1; i <= steps; i++) {
         const zLocal = -len / 2 + (len * i) / (steps + 1);
         const side = i % 2 === 0 ? 1 : -1;
-        const xLocal = (width / 2 + 1.2) * side;
+        const xLocal = (width / 2 + (isElevated ? 0.55 : 1.2)) * side;
 
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.15, 6.6, 8), poleMat);
-        pole.position.set(xLocal, 3.3, zLocal);
+        pole.position.set(xLocal, baseY + 3.3, zLocal);
         segGroup.add(pole);
 
         const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.12), poleMat);
-        arm.position.set(xLocal - side * 0.72, 6.5, zLocal);
+        arm.position.set(xLocal - side * 0.72, baseY + 6.5, zLocal);
         segGroup.add(arm);
 
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), bulbMat);
-        bulb.position.set(xLocal - side * 1.45, 6.35, zLocal);
+        bulb.position.set(xLocal - side * 1.45, baseY + 6.35, zLocal);
         segGroup.add(bulb);
 
-        // Kolam cahaya hangat di aspal tepat di bawah lampu jalan
         const pool = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), poolMat);
         pool.rotation.x = -Math.PI / 2;
-        pool.position.set(xLocal - side * 2.2, 0.13 + yBias, zLocal);
+        pool.position.set(xLocal - side * 2.2, baseY + 0.13 + yBias, zLocal);
         segGroup.add(pool);
       }
     }
@@ -949,11 +977,12 @@ export class Drive3DEngine {
 
     // Tutup persimpangan melingkar di kedua ujung agar tikungan mulus
     const capMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.85 });
-    const capGeo = new THREE.CylinderGeometry(width / 2, width / 2, 0.04, 16);
+    const capGeo = new THREE.CylinderGeometry(width / 2, width / 2, isElevated ? 1.15 : 0.04, 16);
+    const capY = isElevated ? baseY - 0.44 + yBias : 0.08 + yBias;
     const capA = new THREE.Mesh(capGeo, capMat);
-    capA.position.set(ax, 0.08 + yBias, az);
+    capA.position.set(ax, capY, az);
     const capB = capA.clone();
-    capB.position.set(bx, 0.08 + yBias, bz);
+    capB.position.set(bx, capY, bz);
     this.worldGroup.add(capA, capB);
   }
 
@@ -971,14 +1000,15 @@ export class Drive3DEngine {
     for (const cor of ROAD_CORRIDORS) {
       corIdx++;
       const w = cor.profile === "toll" ? 16 : cor.profile === "arterial" ? 13.5 : 11;
+      const baseY = cor.elevationHeight || 0;
       for (let i = 0; i < cor.coords.length - 1; i++) {
         const [ax, az] = this.projector.toXZ(cor.coords[i][0], cor.coords[i][1]);
         const [bx, bz] = this.projector.toXZ(cor.coords[i + 1][0], cor.coords[i + 1][1]);
         if (Math.hypot(ax, az) > 1250 && Math.hypot(bx, bz) > 1250) continue;
-        this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.008);
+        this._addRoadSegment(ax, az, bx, bz, w, true, (corIdx % 6) * 0.008, baseY);
 
         const segLen = Math.hypot(bx - ax, bz - az);
-        if (this.aiCars.length < 28 && segLen > 80) {
+        if (this.aiCars.length < 32 && segLen > 70) {
           const pick = roadChoices[Math.floor(Math.random() * roadChoices.length)];
           const mesh = buildAiCar3D(pick.kind, pick.color);
           this.trafficGroup.add(mesh);
@@ -988,6 +1018,7 @@ export class Drive3DEngine {
             az,
             bx,
             bz,
+            baseY,
             len: segLen,
             t: Math.random(),
             dir: Math.random() < 0.5 ? 1 : -1,
@@ -1389,22 +1420,25 @@ export class Drive3DEngine {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Gambar ruas jalan 3D yang benar-benar dirender (termasuk jalan OSM asli) agar 1:1 dengan dunia 3D
+    // Gambar ruas jalan bawah dulu, lalu ruas Tol Layang (atas) dengan highlight amber agar jelas beda level!
     if (this.roadSegs.length > 0) {
-      ctx.strokeStyle = "rgba(203, 213, 225, 0.72)";
-      ctx.lineWidth = 1.6;
-      for (let i = 0; i < this.roadSegs.length; i++) {
-        const s = this.roadSegs[i];
-        const mx1 = (s.ax - px) * scale;
-        const my1 = (s.az - pz) * scale;
-        const mx2 = (s.bx - px) * scale;
-        const my2 = (s.bz - pz) * scale;
-        if (Math.abs(mx1) > w && Math.abs(mx2) > w) continue;
-        if (Math.abs(my1) > h && Math.abs(my2) > h) continue;
-        ctx.beginPath();
-        ctx.moveTo(mx1, my1);
-        ctx.lineTo(mx2, my2);
-        ctx.stroke();
+      for (const pass of ["ground", "elevated"]) {
+        ctx.strokeStyle = pass === "elevated" ? "rgba(251, 191, 36, 0.92)" : "rgba(203, 213, 225, 0.65)";
+        ctx.lineWidth = pass === "elevated" ? 3.0 : 1.5;
+        for (let i = 0; i < this.roadSegs.length; i++) {
+          const s = this.roadSegs[i];
+          if ((pass === "elevated") !== Boolean(s.elevated)) continue;
+          const mx1 = (s.ax - px) * scale;
+          const my1 = (s.az - pz) * scale;
+          const mx2 = (s.bx - px) * scale;
+          const my2 = (s.bz - pz) * scale;
+          if (Math.abs(mx1) > w && Math.abs(mx2) > w) continue;
+          if (Math.abs(my1) > h && Math.abs(my2) > h) continue;
+          ctx.beginPath();
+          ctx.moveTo(mx1, my1);
+          ctx.lineTo(mx2, my2);
+          ctx.stroke();
+        }
       }
     } else {
       ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
@@ -1460,7 +1494,21 @@ export class Drive3DEngine {
     ctx.restore();
   }
 
-  renderFrame({ lng, lat, bearing, speed, maxSpeed, turnInput, isBraking, simHour, mission, routeCoords, dt, nowSec }) {
+  renderFrame({
+    lng,
+    lat,
+    bearing,
+    speed,
+    maxSpeed,
+    turnInput,
+    isBraking,
+    simHour,
+    mission,
+    routeCoords,
+    playerElevationHeight = 0,
+    dt,
+    nowSec,
+  }) {
     const [px, pz] = this.projector.toXZ(lng, lat);
 
     // Jika pemain pergi sangat jauh (> 900m) dari pusat dunia 3D, rebake ringan di sekitar
@@ -1468,9 +1516,14 @@ export class Drive3DEngine {
       this.rebuildAround(lng, lat);
     }
 
+    // Transisi ketinggian halus (0m jalan bawah <-> 8.5m Tol Layang atas)
+    this.playerY = this.playerY || 0;
+    this.playerY += (playerElevationHeight - this.playerY) * Math.min(1, dt * 6);
+    const py = this.playerY;
+
     const [x, z] = this.projector.toXZ(lng, lat);
     const pv = this.playerVehicle;
-    pv.root.position.set(x, 0, z);
+    pv.root.position.set(x, py, z);
     // Bearing 0 = utara (-Z), 90 = timur (+X)
     const yaw = -(bearing * Math.PI) / 180;
     pv.root.rotation.y = yaw;
@@ -1494,7 +1547,7 @@ export class Drive3DEngine {
       bm.emissiveIntensity = isBraking ? 2.6 : 0.35;
     }
 
-    // Gerakkan kendaraan AI 3D
+    // Gerakkan kendaraan AI 3D di elevasi jalurnya masing-masing (0m bawah / 8.5m atas)
     for (const car of this.aiCars) {
       car.t += (car.dir * car.speed * dt) / Math.max(10, car.len);
       if (car.t > 1) {
@@ -1509,7 +1562,11 @@ export class Drive3DEngine {
       const nx = -dz / car.len;
       const nz = dx / car.len;
       const lane = 2.9 * car.dir;
-      car.mesh.position.set(car.ax + dx * car.t + nx * lane, 0, car.az + dz * car.t + nz * lane);
+      car.mesh.position.set(
+        car.ax + dx * car.t + nx * lane,
+        car.baseY || 0,
+        car.az + dz * car.t + nz * lane
+      );
       const heading = Math.atan2(dx * car.dir, dz * car.dir);
       car.mesh.rotation.y = heading + Math.PI;
     }
@@ -1520,21 +1577,21 @@ export class Drive3DEngine {
     this._updateLighting(simHour, nowSec);
     this._syncRouteAndBeacon(routeCoords, mission, nowSec);
 
-    // Posisikan kamera (Luar Dekat / Luar Jauh / Dalam SUV Kokpit / Kap Mesin)
+    // Posisikan kamera mengikuti elevasi kendaraan (py)
     const forwardX = Math.sin((bearing * Math.PI) / 180);
     const forwardZ = -Math.cos((bearing * Math.PI) / 180);
     const rightX = Math.cos((bearing * Math.PI) / 180);
     const rightZ = Math.sin((bearing * Math.PI) / 180);
 
     if (this.cameraMode === "cockpit") {
-      // Kamera di dalam kabin kanan (stir kanan Indonesia!) melihat lewat kaca depan & setir
       const eyeOffsetRight = this.currentVehicleId === "mobil" ? 0.42 : 0;
       const eyeY =
-        this.currentVehicleId === "truk"
+        py +
+        (this.currentVehicleId === "truk"
           ? 2.25
           : this.currentVehicleId === "motor"
             ? 1.72
-            : 1.42;
+            : 1.42);
       const eyeBack = this.currentVehicleId === "truk" ? -3.45 : -0.05;
       this.camera.position.set(
         x + rightX * eyeOffsetRight - forwardX * eyeBack,
@@ -1548,12 +1605,12 @@ export class Drive3DEngine {
       );
       this.camera.fov = 68;
     } else if (this.cameraMode === "hood") {
-      this.camera.position.set(x + forwardX * 0.7, 1.38, z + forwardZ * 0.7);
-      this.camera.lookAt(x + forwardX * 32, 1.0, z + forwardZ * 32);
+      this.camera.position.set(x + forwardX * 0.7, py + 1.38, z + forwardZ * 0.7);
+      this.camera.lookAt(x + forwardX * 32, py + 1.0, z + forwardZ * 32);
       this.camera.fov = 66 + speedRatio * 8;
     } else {
       const dist = this.cameraMode === "chaseFar" ? 13.5 : 8.2;
-      const height = this.cameraMode === "chaseFar" ? 6.2 : 3.9;
+      const height = py + (this.cameraMode === "chaseFar" ? 6.2 : 3.9);
       const targetPos = new THREE.Vector3(
         x - forwardX * dist,
         height,
@@ -1561,12 +1618,11 @@ export class Drive3DEngine {
       );
       this.cameraPosSmooth.lerp(targetPos, Math.min(1, dt * 8.5));
       this.camera.position.copy(this.cameraPosSmooth);
-      this.camera.lookAt(x + forwardX * 8, 1.4, z + forwardZ * 8);
+      this.camera.lookAt(x + forwardX * 8, py + 1.4, z + forwardZ * 8);
       this.camera.fov = 60 + speedRatio * 10;
     }
     this.camera.updateProjectionMatrix();
 
-    // Update minimap & render scene
     this._drawMinimap(lng, lat, bearing, routeCoords, mission);
     this.renderer.render(this.scene, this.camera);
   }

@@ -139,10 +139,16 @@
           <span id="gearIndicator" class="gear-pill" aria-label="Posisi gigi">P</span>
         </div>
         <div class="road-info">
-          <div id="roadName" class="road-name">Taman Impian Jaya Ancol</div>
+          <div class="road-name-row">
+            <div id="roadName" class="road-name">Taman Impian Jaya Ancol</div>
+            <span id="roadLevelBadge" class="level-badge ground">BAWAH</span>
+          </div>
           <div class="road-status">
             <span id="roadTrafficDot" class="traffic-dot" style="background: #16a34a"></span>
             <span id="roadTrafficText">Lancar Jaya</span>
+            <button id="btnLevelToggle" class="level-toggle-btn" type="button" hidden title="Pindah antara Jalan Bawah (Arteri) dan Tol Layang Atas (E)">
+              ⬆️ Naik Tol
+            </button>
           </div>
           <div class="xp-row">
             <span>XP <strong id="xpValue">0</strong></span>
@@ -183,6 +189,7 @@
           <span><kbd>Space</kbd> Rem</span>
           <span><kbd>H</kbd> Klakson</span>
           <span><kbd>C</kbd> Kamera</span>
+          <span><kbd>E</kbd> Tol</span>
           <span><kbd>M</kbd> Order</span>
         </div>
         <div class="touch-pad" aria-label="Tombol sentuh kendaraan">

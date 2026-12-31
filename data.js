@@ -295,9 +295,11 @@ export const LANDMARKS = [
 export const ROAD_CORRIDORS = [
   {
     id: "tol_pelabuhan",
-    name: "Tol Pelabuhan \u2013 Wiyoto Wiyono",
+    name: "Tol Pelabuhan \u2013 Wiyoto Wiyono (Layang)",
     profile: "toll",
     baseWeight: 1,
+    elevation: 1,
+    elevationHeight: 8.5,
     coords: [
       [106.78295, -6.11799],
       [106.78268, -6.12036],

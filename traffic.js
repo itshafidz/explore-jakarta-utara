@@ -100,6 +100,8 @@ export class TrafficEngine {
           profile: road.profile,
           segIndex: i,
           baseWeight: road.baseWeight,
+          elevation: road.elevation || 0,
+          elevationHeight: road.elevationHeight || 0,
           a,
           b,
           len,
@@ -220,26 +222,89 @@ export class TrafficEngine {
     }
   }
 
-  getTrafficAt(lng, lat) {
-    let bestDistSq = Infinity;
-    let bestSeg = null;
+  getTrafficAt(lng, lat, preferredElevation = 0) {
+    let bestGroundDistSq = Infinity;
+    let bestGroundSeg = null;
+    let bestUpperDistSq = Infinity;
+    let bestUpperSeg = null;
+
     for (const seg of this.segments) {
       const dSq = distToSegmentSq(lng, lat, seg.a[0], seg.a[1], seg.b[0], seg.b[1]);
+      if (seg.elevation > 0) {
+        if (dSq < bestUpperDistSq) {
+          bestUpperDistSq = dSq;
+          bestUpperSeg = seg;
+        }
+      } else {
+        if (dSq < bestGroundDistSq) {
+          bestGroundDistSq = dSq;
+          bestGroundSeg = seg;
+        }
+      }
+    }
+
+    const upperDist = Math.sqrt(bestUpperDistSq);
+    const groundDist = Math.sqrt(bestGroundDistSq);
+    const hasUpperOption = Boolean(bestUpperSeg && upperDist <= 0.0022); // ~240m dari Tol Layang
+    const hasLowerOption = Boolean(bestGroundSeg && groundDist <= 0.0042);
+
+    let chosen = null;
+    if (preferredElevation === 1 && hasUpperOption) {
+      chosen = { seg: bestUpperSeg, dist: upperDist };
+    } else if (hasLowerOption) {
+      chosen = { seg: bestGroundSeg, dist: groundDist };
+    } else if (hasUpperOption) {
+      chosen = { seg: bestUpperSeg, dist: upperDist };
+    }
+
+    if (!chosen) {
+      return {
+        congestion: 0.14,
+        roadName: "Jalan Lokal / Area Bebas",
+        dist: Math.min(upperDist, groundDist),
+        elevation: 0,
+        elevationHeight: 0,
+        isElevated: false,
+        hasUpperOption,
+        hasLowerOption,
+      };
+    }
+
+    return {
+      congestion: chosen.seg.congestion,
+      roadName: chosen.seg.roadName,
+      dist: chosen.dist,
+      elevation: chosen.seg.elevation || 0,
+      elevationHeight: chosen.seg.elevationHeight || 0,
+      isElevated: (chosen.seg.elevation || 0) > 0,
+      hasUpperOption,
+      hasLowerOption,
+    };
+  }
+
+  getNearestPointOnLevel(lng, lat, targetElevation = 0) {
+    let bestDistSq = Infinity;
+    let bestPt = null;
+    let bestSeg = null;
+    for (const seg of this.segments) {
+      if ((seg.elevation || 0) !== targetElevation) continue;
+      const dx = seg.b[0] - seg.a[0];
+      const dy = seg.b[1] - seg.a[1];
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq === 0 ? 0 : clamp(((lng - seg.a[0]) * dx + (lat - seg.a[1]) * dy) / lenSq, 0, 1);
+      const cx = seg.a[0] + t * dx;
+      const cy = seg.a[1] + t * dy;
+      const dSq = (lng - cx) ** 2 + (lat - cy) ** 2;
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
+        bestPt = [cx, cy];
         bestSeg = seg;
       }
     }
-    const dist = Math.sqrt(bestDistSq);
-    // Hanya kena efek traffic jika dekat koridor utama (~420m)
-    if (!bestSeg || dist > 0.0042) {
-      return { congestion: 0.14, roadName: "Jalan Lokal / Area Bebas", dist };
-    }
-    return {
-      congestion: bestSeg.congestion,
-      roadName: bestSeg.roadName,
-      dist,
-    };
+    if (!bestPt || !bestSeg) return null;
+    const bearing =
+      ((Math.atan2(bestSeg.b[0] - bestSeg.a[0], bestSeg.b[1] - bestSeg.a[1]) * 180) / Math.PI + 360) % 360;
+    return { lng: bestPt[0], lat: bestPt[1], bearing, roadName: bestSeg.roadName };
   }
 
   getLinesGeoJSON() {
@@ -250,6 +315,7 @@ export class TrafficEngine {
         properties: {
           id: seg.id,
           roadName: seg.roadName,
+          elevation: seg.elevation || 0,
           congestion: Number(seg.congestion.toFixed(2)),
           color: getTrafficLabel(seg.congestion).color,
         },
@@ -285,6 +351,7 @@ export class TrafficEngine {
             sprite: v.sprite,
             color: v.color,
             size: v.size,
+            elevation: seg.elevation || 0,
             bearing: Math.round(bearing),
             radius: v.kind === "bus" || v.kind === "truck" ? 5.2 : v.kind === "motor" ? 2.8 : 3.7,
           },

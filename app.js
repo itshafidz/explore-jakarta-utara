@@ -585,6 +585,7 @@ const state = {
   buildingLayerIds: [],
   waterLayerIds: [],
   is3dMode: false,
+  roadLevel: 0, // 0 = jalan bawah (arteri), 1 = tol layang (atas)
 };
 
 let drive3d = null;
@@ -637,6 +638,8 @@ const els = {
   speedValue: document.getElementById("speedValue"),
   gearIndicator: document.getElementById("gearIndicator"),
   roadName: document.getElementById("roadName"),
+  roadLevelBadge: document.getElementById("roadLevelBadge"),
+  btnLevelToggle: document.getElementById("btnLevelToggle"),
   roadTrafficDot: document.getElementById("roadTrafficDot"),
   roadTrafficText: document.getElementById("roadTrafficText"),
   xpValue: document.getElementById("xpValue"),
@@ -1122,6 +1125,19 @@ function setupCustomLayers() {
         "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6, 15, 11, 18, 18],
         "line-opacity": state.mapStyleMode === "satellite" ? 0.28 : 0.16,
         "line-blur": 3,
+      },
+    });
+
+    map.addLayer({
+      id: "traffic-elevated-casing",
+      type: "line",
+      source: "traffic-lines",
+      filter: ["==", ["get", "elevation"], 1],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#0f172a",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6.5, 15, 11.5, 18, 17],
+        "line-opacity": 0.72,
       },
     });
 
@@ -1693,7 +1709,7 @@ async function toggle3dMode() {
     loading3d = true;
     showToast("⏳ Memuat engine Full 3D Jakarta Utara…", 4000);
     try {
-      const mod = await import("./drive3d.js?v=4");
+      const mod = await import("./drive3d.js?v=5");
       drive3d = new mod.Drive3DEngine(
         els.drive3dStage,
         els.minimapCanvas,
@@ -1908,7 +1924,43 @@ window.addEventListener("keydown", (e) => {
   if (k === "v") {
     toggle3dMode();
   }
+  if (k === "e") {
+    toggleRoadLevel();
+  }
 });
+
+function toggleRoadLevel() {
+  const info = traffic.getTrafficAt(state.lng, state.lat, state.roadLevel);
+  if (state.roadLevel === 0) {
+    if (!info.hasUpperOption) {
+      showToast("Tidak ada akses Tol Layang di sekitar posisi ini.", 1600);
+      return;
+    }
+    const snap = traffic.getNearestPointOnLevel(state.lng, state.lat, 1);
+    if (snap) {
+      state.lng = snap.lng;
+      state.lat = snap.lat;
+      state.bearing = snap.bearing;
+      playerMarker.setLngLat([state.lng, state.lat]);
+      playerMarker.setRotation(state.bearing);
+    }
+    state.roadLevel = 1;
+    showToast("🛣️ Naik ke Tol Layang Atas (8.5m)!", 1800);
+  } else {
+    const snap = traffic.getNearestPointOnLevel(state.lng, state.lat, 0);
+    if (snap) {
+      state.lng = snap.lng;
+      state.lat = snap.lat;
+      state.bearing = snap.bearing;
+      playerMarker.setLngLat([state.lng, state.lat]);
+      playerMarker.setRotation(state.bearing);
+    }
+    state.roadLevel = 0;
+    showToast("⬇️ Turun ke Jalan Arteri Bawah.", 1600);
+  }
+}
+
+els.btnLevelToggle.addEventListener("click", () => toggleRoadLevel());
 
 window.addEventListener("keyup", (e) => {
   state.keys.delete(e.key.toLowerCase());
@@ -2006,7 +2058,10 @@ function tick(now) {
     state.bearing = (state.bearing + diff * Math.min(1, dt * 6.5) + 360) % 360;
   }
 
-  const localTraffic = traffic.getTrafficAt(state.lng, state.lat);
+  const localTraffic = traffic.getTrafficAt(state.lng, state.lat, state.roadLevel);
+  if (state.roadLevel === 1 && !localTraffic.hasUpperOption) {
+    state.roadLevel = 0;
+  }
   const slowdown = Math.min(0.76, localTraffic.congestion * v.trafficPenalty * 0.85);
   const effectiveMaxSpeed = v.maxSpeed * (1 - slowdown);
 
@@ -2115,6 +2170,7 @@ function tick(now) {
       simHour: state.simHour,
       mission: state.mission,
       routeCoords: state.routeCoords,
+      playerElevationHeight: localTraffic.elevationHeight || 0,
       dt,
       nowSec: now / 1000,
     });
@@ -2151,6 +2207,14 @@ function tick(now) {
     const rLabel = getTrafficLabel(localTraffic.congestion);
     els.roadTrafficDot.style.background = rLabel.color;
     els.roadTrafficText.textContent = rLabel.text;
+    els.roadLevelBadge.textContent = localTraffic.isElevated ? "ATAS (TOL)" : "BAWAH";
+    els.roadLevelBadge.className = `level-badge ${localTraffic.isElevated ? "upper" : "ground"}`;
+    const canSwitch = localTraffic.hasUpperOption && localTraffic.hasLowerOption;
+    els.btnLevelToggle.hidden = !canSwitch;
+    if (canSwitch) {
+      els.btnLevelToggle.textContent =
+        state.roadLevel === 1 ? "⬇️ Turun Bawah" : "⬆️ Naik Tol";
+    }
 
     const avgLabel = getTrafficLabel(traffic.averageCongestion || 0.25);
     els.avgTrafficDot.style.background = avgLabel.color;
