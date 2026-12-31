@@ -615,6 +615,8 @@ const els = {
   btn3dDrive: document.getElementById("btn3dDrive"),
   drive3dIcon: document.getElementById("drive3dIcon"),
   drive3dLabel: document.getElementById("drive3dLabel"),
+  btnGfxQuality: document.getElementById("btnGfxQuality"),
+  gfxQualityLabel: document.getElementById("gfxQualityLabel"),
   drive3dStage: document.getElementById("drive3dStage"),
   drive3dStatus: document.getElementById("drive3dStatus"),
   minimapCanvas: document.getElementById("minimapCanvas"),
@@ -1709,7 +1711,7 @@ async function toggle3dMode() {
     loading3d = true;
     showToast("⏳ Memuat engine Full 3D Jakarta Utara…", 4000);
     try {
-      const mod = await import("./drive3d.js?v=5");
+      const mod = await import("./drive3d.js?v=6");
       drive3d = new mod.Drive3DEngine(
         els.drive3dStage,
         els.minimapCanvas,
@@ -1730,12 +1732,19 @@ async function toggle3dMode() {
   els.drive3dIcon.textContent = state.is3dMode ? "🗺️" : "🎮";
   els.drive3dLabel.textContent = state.is3dMode ? "Peta GPS" : "3D Drive";
   els.drive3dStage.hidden = !state.is3dMode;
+  if (els.btnGfxQuality) {
+    els.btnGfxQuality.hidden = !state.is3dMode;
+  }
 
   if (state.is3dMode && drive3d) {
     drive3d.setVehicle(getCurrentVehicle().id);
     drive3d.rebuildAround(state.lng, state.lat);
     els.cameraModeLabel.textContent = drive3d.getCameraLabel();
     els.btnCamera.classList.add("active");
+    if (els.btnGfxQuality) {
+      els.btnGfxQuality.classList.toggle("active", drive3d.ultraGfx);
+      els.gfxQualityLabel.textContent = drive3d.ultraGfx ? "Ultra 3D" : "Standar";
+    }
     showToast("🎮 Mode Full 3D aktif! Tekan C untuk kamera Luar/Dalam SUV, V kembali ke Peta GPS.", 3600);
   } else {
     state.followPlayer = true;
@@ -1761,6 +1770,21 @@ function triggerHorn() {
 
 // Event listeners HUD
 els.btn3dDrive.addEventListener("click", () => toggle3dMode());
+if (els.btnGfxQuality) {
+  els.btnGfxQuality.addEventListener("click", () => {
+    if (!drive3d) return;
+    const next = !drive3d.ultraGfx;
+    drive3d.setUltraQuality(next);
+    els.btnGfxQuality.classList.toggle("active", next);
+    els.gfxQualityLabel.textContent = next ? "Ultra 3D" : "Standar";
+    showToast(
+      next
+        ? "✨ Ultra 3D aktif: Bloom, Volumetric Light, Planar Reflections & Color Grading"
+        : "⚡ Mode grafis Standar aktif (hemat performa)",
+      2200
+    );
+  });
+}
 
 function toggleAutoDrive() {
   if (!state.mission || state.routeCoords.length < 2) {

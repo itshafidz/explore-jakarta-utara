@@ -1,5 +1,10 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { ROAD_CORRIDORS, LANDMARKS } from "./data.js";
+import {
+  PostFXPipeline,
+  createVolumetricShaftMaterial,
+  createPlanarReflectionMaterial,
+} from "./postfx3d.js";
 
 // Konversi koordinat WGS84 <-> meter lokal (Utara = -Z, Timur = +X)
 function makeGeoProjector(originLng, originLat) {
@@ -68,6 +73,53 @@ function makeAsphaltTexture() {
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
+}
+
+function makeAsphaltPBR() {
+  const map = makeAsphaltTexture();
+
+  // Roughness map: bekas ban lebih mengilap (gelap) dibanding bahu aspal kasar (terang)
+  const rc = document.createElement("canvas");
+  rc.width = 256;
+  rc.height = 256;
+  const rctx = rc.getContext("2d");
+  rctx.fillStyle = "#c8c8c8";
+  rctx.fillRect(0, 0, 256, 256);
+  rctx.fillStyle = "#525252";
+  rctx.fillRect(46, 0, 26, 256);
+  rctx.fillRect(88, 0, 26, 256);
+  rctx.fillRect(142, 0, 26, 256);
+  rctx.fillRect(184, 0, 26, 256);
+  for (let i = 0; i < 3200; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const g = 140 + Math.floor(Math.random() * 75);
+    rctx.fillStyle = `rgb(${g},${g},${g})`;
+    rctx.fillRect(x, y, 2, 2);
+  }
+  const roughnessMap = new THREE.CanvasTexture(rc);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  // Bump map: mikro-relief butiran agregat aspal
+  const bc = document.createElement("canvas");
+  bc.width = 256;
+  bc.height = 256;
+  const bctx = bc.getContext("2d");
+  bctx.fillStyle = "#808080";
+  bctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5200; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const g = 90 + Math.floor(Math.random() * 80);
+    bctx.fillStyle = `rgb(${g},${g},${g})`;
+    bctx.fillRect(x, y, 2, 2);
+  }
+  const bumpMap = new THREE.CanvasTexture(bc);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, roughnessMap, bumpMap };
 }
 
 function makeLightPoolTexture(innerColor, midColor) {
@@ -304,6 +356,7 @@ function buildPlayer3DVehicle(vehicleId) {
 
   const beamTex = makeHeadlightBeamTexture();
   function addHeadlightCone(x, y, z) {
+    // 1. Sorotan permukaan aspal halus
     const beam = new THREE.Mesh(
       new THREE.PlaneGeometry(5.6, 18),
       new THREE.MeshBasicMaterial({
@@ -318,6 +371,17 @@ function buildPlayer3DVehicle(vehicleId) {
     beam.position.set(x * 0.72, 0.16, z - 8.8);
     root.add(beam);
     headCones.push(beam);
+
+    // 2. Volumetric light shaft GLSL (Fresnel fade halus, tanpa tepi kerucut keras!)
+    const shaftMat = createVolumetricShaftMaterial(0xfff4c2, 0.0);
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 2.1, 14, 18, 1, true),
+      shaftMat
+    );
+    shaft.rotation.x = Math.PI / 2 + 0.04;
+    shaft.position.set(x * 0.9, Math.max(0.55, y - 0.1), z - 7.1);
+    root.add(shaft);
+    headCones.push(shaft);
   }
 
   if (vehicleId === "motor") {
@@ -647,15 +711,43 @@ export class Drive3DEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.scene.add(this.sunLight);
 
-    // Tekstur prosedural bersama
-    this.asphaltTex = makeAsphaltTexture();
+    // Tekstur PBR prosedural bersama (Albedo + Roughness + Bump)
+    this.asphaltPBR = makeAsphaltPBR();
+    this.asphaltTex = this.asphaltPBR.map;
     this.buildingTex = makeBuildingTextures();
     this.groundTex = makeGroundTexture();
 
-    // Tanah utama
+    // Post-processing: Emissive Bloom + ACES Filmic + Color Grading
+    this.ultraGfx = true;
+    this.postfx = new PostFXPipeline(
+      this.renderer,
+      window.innerWidth,
+      window.innerHeight
+    );
+
+    // Planar Reflection (RenderTarget 256x256 ringan + mirrored camera)
+    this.reflRT = new THREE.WebGLRenderTarget(256, 256, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    this.reflCam = this.camera.clone();
+    this.reflMat = createPlanarReflectionMaterial(this.reflRT.texture);
+    this.reflGroup = new THREE.Group();
+    this.scene.add(this.reflGroup);
+
+    // PMREM environment map generator untuk pantulan bodi mobil & gedung kaca
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = null;
+
+    // Tanah utama PBR
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(3200, 3200),
-      new THREE.MeshStandardMaterial({ map: this.groundTex, roughness: 0.96, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({
+        map: this.groundTex,
+        roughness: 0.94,
+        metalness: 0.04,
+      })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -708,39 +800,46 @@ export class Drive3DEngine {
     this.osmFetching = false;
     this.lastRouteKey = "";
 
-    // 3 set material gedung Jakarta (Apartemen, Menara Kaca, & Ruko)
+    // 3 set material PBR gedung Jakarta (Apartemen, Menara Kaca, & Ruko)
     const aptTex = makeFacadeTexture("apartment", 0.055, 0.055);
     const glassTex = makeFacadeTexture("glass", 0.045, 0.045);
     const rukoTex = makeFacadeTexture("ruko", 0.08, 0.08);
     this.buildingMat = new THREE.MeshStandardMaterial({
       map: aptTex.map,
+      bumpMap: aptTex.map,
+      bumpScale: 0.14,
       emissive: 0xffe8a3,
       emissiveMap: aptTex.emissiveMap,
       emissiveIntensity: 0.05,
-      roughness: 0.72,
-      metalness: 0.12,
+      roughness: 0.68,
+      metalness: 0.16,
     });
     this.facadeMats = [
       this.buildingMat,
       new THREE.MeshStandardMaterial({
         map: glassTex.map,
+        bumpMap: glassTex.map,
+        bumpScale: 0.08,
         emissive: 0xdbeafe,
         emissiveMap: glassTex.emissiveMap,
         emissiveIntensity: 0.08,
-        roughness: 0.25,
-        metalness: 0.65,
+        roughness: 0.18,
+        metalness: 0.78,
       }),
       new THREE.MeshStandardMaterial({
         map: rukoTex.map,
+        bumpMap: rukoTex.map,
+        bumpScale: 0.12,
         emissive: 0xfde68a,
         emissiveMap: rukoTex.emissiveMap,
         emissiveIntensity: 0.1,
-        roughness: 0.78,
-        metalness: 0.08,
+        roughness: 0.74,
+        metalness: 0.12,
       }),
     ];
     this.roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.92 });
     this.lampPoolTex = makeLightPoolTexture("rgba(255, 232, 163, 0.52)", "rgba(251, 191, 36, 0.18)");
+    this.lampShaftMat = createVolumetricShaftMaterial(0xffde8a, 0.0);
     this.lampGlowMats = [];
     this.lampPoolMats = [];
     this.beaconMats = [];
@@ -775,11 +874,20 @@ export class Drive3DEngine {
     this.scene.add(this.stars);
 
     this._onResize = () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(w, h);
+      this.postfx.setSize(w, h);
     };
     window.addEventListener("resize", this._onResize);
+  }
+
+  setUltraQuality(enabled) {
+    this.ultraGfx = Boolean(enabled);
+    this.postfx.enabled = this.ultraGfx;
+    this.reflGroup.visible = this.ultraGfx;
   }
 
   _updateSkyGradient(topColor, midColor, bottomColor, key) {
@@ -794,6 +902,21 @@ export class Drive3DEngine {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 4, 256);
     this.skyTex.needsUpdate = true;
+
+    // Bake environment map untuk pantulan PBR pada bodi SUV & menara kaca
+    try {
+      const envScene = new THREE.Scene();
+      const envSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 12, 8),
+        new THREE.MeshBasicMaterial({ map: this.skyTex, side: THREE.BackSide })
+      );
+      envScene.add(envSphere);
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = this.pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = this.envRT.texture;
+    } catch {
+      // aman jika GPU driver membatasi PMREM
+    }
   }
 
   _isClearOfRoads(x, z, margin = 10) {
@@ -846,6 +969,9 @@ export class Drive3DEngine {
     while (this.trafficGroup.children.length > 0) {
       this.trafficGroup.remove(this.trafficGroup.children[0]);
     }
+    while (this.reflGroup.children.length > 0) {
+      this.reflGroup.remove(this.reflGroup.children[0]);
+    }
     this.aiCars = [];
     this.roadSegs = [];
     this.lampGlowMats = [];
@@ -855,7 +981,7 @@ export class Drive3DEngine {
 
     // 1. Gambar koridor jalan utama bawaan (langsung tampil di frame 1!)
     this._buildFallbackCorridors();
-    // 2. Bangun blok kota realistis di KIRI-KANAN jalan (dijamin tidak menabrak jalan!)
+    // 2. Bangun blok kota realistis + Procedural Instancing pohon/reflektor di KIRI-KANAN jalan
     this._buildAmbientCityBlocks();
     // 3. Coba stream data jalan & gedung asli dari OpenStreetMap Overpass API
     this._streamRealOSM(lng, lat);
@@ -875,20 +1001,42 @@ export class Drive3DEngine {
     segGroup.position.set((ax + bx) / 2, 0, (az + bz) / 2);
     segGroup.rotation.y = Math.atan2(dx, dz); // +Z lokal mengarah persis dari A -> B
 
-    const tex = this.asphaltTex.clone();
+    const repY = Math.max(1, len / 14);
+    const tex = this.asphaltPBR.map.clone();
     tex.needsUpdate = true;
-    tex.repeat.set(1, Math.max(1, len / 14));
+    tex.repeat.set(1, repY);
+    const rTex = this.asphaltPBR.roughnessMap.clone();
+    rTex.needsUpdate = true;
+    rTex.repeat.set(1, repY);
+    const bTex = this.asphaltPBR.bumpMap.clone();
+    bTex.needsUpdate = true;
+    bTex.repeat.set(1, repY);
 
     const roadMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.78,
-      metalness: 0.08,
+      roughnessMap: rTex,
+      bumpMap: bTex,
+      bumpScale: 0.06,
+      roughness: 0.72,
+      metalness: 0.14,
     });
     const road = new THREE.Mesh(new THREE.PlaneGeometry(width, len), roadMat);
     road.rotation.x = -Math.PI / 2;
     road.position.y = baseY + 0.11 + yBias;
     road.receiveShadow = true;
     segGroup.add(road);
+
+    // Lapisan Planar Reflection (pantulan cermin tipis pada aspal lembap)
+    if (!isElevated && len > 8) {
+      const reflPlane = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.94, len), this.reflMat);
+      reflPlane.rotation.x = -Math.PI / 2;
+      reflPlane.position.set(0, baseY + 0.135 + yBias, 0);
+      const rg = new THREE.Group();
+      rg.position.set((ax + bx) / 2, 0, (az + bz) / 2);
+      rg.rotation.y = Math.atan2(dx, dz);
+      rg.add(reflPlane);
+      this.reflGroup.add(rg);
+    }
 
     if (isElevated) {
       // Dek beton tebal Jalan Layang (Tol Wiyoto Wiyono / Tol Pelabuhan)
@@ -934,7 +1082,7 @@ export class Drive3DEngine {
       segGroup.add(kerbL, kerbR);
     }
 
-    // Lampu jalan lengan lengkung + kolam cahaya hangat di aspal saat malam
+    // Lampu jalan lengan lengkung + kolam cahaya + volumetric light shaft saat malam
     if (addLamps && len > 40) {
       const steps = Math.min(8, Math.floor(len / 44));
       const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.35 });
@@ -965,6 +1113,14 @@ export class Drive3DEngine {
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), bulbMat);
         bulb.position.set(xLocal - side * 1.45, baseY + 6.35, zLocal);
         segGroup.add(bulb);
+
+        // Volumetric light shaft menggantung hangat dari tiap lampu jalan
+        const shaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22, 3.8, 6.2, 14, 1, true),
+          this.lampShaftMat
+        );
+        shaft.position.set(xLocal - side * 1.45, baseY + 3.25, zLocal);
+        segGroup.add(shaft);
 
         const pool = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), poolMat);
         pool.rotation.x = -Math.PI / 2;
@@ -1113,35 +1269,56 @@ export class Drive3DEngine {
     this.fallbackBuildingsGroup = new THREE.Group();
     this.fallbackBuildingMats = [];
 
-    // Tempatkan deretan gedung & pohon SEJAJAR di kiri-kanan koridor jalan (dijamin 100% bebas jalan!)
+    const treePositions = [];
+    const reflectorMatrices = [];
+    const dummy = new THREE.Object3D();
+
+    // Kumpulkan posisi pohon (instanced) & reflektor mata kucing (instanced) serta bangun gedung di kiri-kanan jalan
     let bldPlaced = 0;
-    let treePlaced = 0;
     for (const s of this.roadSegs) {
       const dx = s.bx - s.ax;
       const dz = s.bz - s.az;
       const len = Math.hypot(dx, dz);
-      if (len < 30 || Math.hypot(s.ax, s.az) > 1050) continue;
+      if (len < 22 || Math.hypot(s.ax, s.az) > 1050) continue;
       const nx = -dz / len;
       const nz = dx / len;
       const yaw = Math.atan2(dx, dz);
+      const baseY = s.baseY || 0;
 
-      const slots = Math.min(8, Math.floor(len / 54));
+      // Mata kucing reflektor bercahaya di sepanjang tepi lajur jalan & Tol Layang
+      const reflCount = Math.min(10, Math.floor(len / 22));
+      for (let r = 1; r <= reflCount && reflectorMatrices.length < 380; r++) {
+        const rt = r / (reflCount + 1);
+        for (const side of [-1, 1]) {
+          dummy.position.set(
+            s.ax + dx * rt + nx * (s.halfW - 0.55) * side,
+            baseY + 0.16,
+            s.az + dz * rt + nz * (s.halfW - 0.55) * side
+          );
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          reflectorMatrices.push(dummy.matrix.clone());
+        }
+      }
+
+      if (len < 30) continue;
+      const slots = Math.min(8, Math.floor(len / 48));
       for (let i = 1; i <= slots; i++) {
         const t = i / (slots + 1);
         for (const side of [-1, 1]) {
-          // Pohon rindang di pinggir trotoar
-          if (treePlaced < 95 && Math.random() < 0.72) {
+          // Pohon rindang di pinggir trotoar jalan bawah (dijamin bebas jalan!)
+          if (!s.elevated && treePositions.length < 180 && Math.random() < 0.78) {
             const tx = s.ax + dx * t + nx * (s.halfW + 5.2) * side;
             const tz = s.az + dz * t + nz * (s.halfW + 5.2) * side;
             if (this._isClearOfRoads(tx, tz, 4.2)) {
-              this._addStylizedTree(tx, tz, trunkMat, leafMatA, leafMatB);
-              treePlaced++;
+              treePositions.push({ x: tx, z: tz, s: 0.8 + Math.random() * 0.5 });
             }
           }
 
-          // Gedung di belakang jalur hijau/trotoar (clearance ketat >= 24m dari tepi jalan)
-          if (bldPlaced < 110 && Math.random() < 0.78) {
-            const styleIdx = Math.random() < 0.28 ? 1 : Math.random() < 0.56 ? 2 : 0;
+          // Gedung di belakang jalur hijau/trotoar (clearance ketat >= 18m dari tepi jalan)
+          if (bldPlaced < 120 && Math.random() < 0.82) {
+            const styleIdx = Math.random() < 0.3 ? 1 : Math.random() < 0.58 ? 2 : 0;
             const setback = styleIdx === 1 ? 30 + Math.random() * 14 : 23 + Math.random() * 10;
             const bx = s.ax + dx * t + nx * (s.halfW + setback) * side;
             const bz = s.az + dz * t + nz * (s.halfW + setback) * side;
@@ -1156,8 +1333,66 @@ export class Drive3DEngine {
       }
     }
 
-    // Tambahkan beberapa gedung skyline jauh di sekeliling horizon (aman di luar jalan!)
-    for (let i = 0; i < 45; i++) {
+    // Procedural Instancing: Pohon Tropis (180+ pohon hanya dalam 3 draw calls!)
+    if (treePositions.length > 0) {
+      const tCount = treePositions.length;
+      const trunkInst = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.22, 0.36, 4.2, 7),
+        trunkMat,
+        tCount
+      );
+      const crownAInst = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(2.2, 8, 7),
+        leafMatA,
+        tCount
+      );
+      const crownBInst = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(1.5, 7, 6),
+        leafMatB,
+        tCount
+      );
+      for (let i = 0; i < tCount; i++) {
+        const tp = treePositions[i];
+        dummy.position.set(tp.x, 2.1 * tp.s, tp.z);
+        dummy.rotation.set(0, i * 1.1, 0);
+        dummy.scale.set(tp.s, tp.s, tp.s);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tp.x, 4.8 * tp.s, tp.z);
+        dummy.scale.set(tp.s, tp.s * 0.85, tp.s);
+        dummy.updateMatrix();
+        crownAInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tp.x + 1.0 * tp.s, 4.3 * tp.s, tp.z + 0.65 * tp.s);
+        dummy.scale.set(tp.s, tp.s, tp.s);
+        dummy.updateMatrix();
+        crownBInst.setMatrixAt(i, dummy.matrix);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownAInst.instanceMatrix.needsUpdate = true;
+      crownBInst.instanceMatrix.needsUpdate = true;
+      this.worldGroup.add(trunkInst, crownAInst, crownBInst);
+    }
+
+    // Procedural Instancing: Reflektor Mata Kucing (ratusan stud bercahaya dalam 1 draw call!)
+    if (reflectorMatrices.length > 0) {
+      const reflMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+      this.lampGlowMats.push(reflMat);
+      const reflInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.18, 0.08, 0.34),
+        reflMat,
+        reflectorMatrices.length
+      );
+      for (let i = 0; i < reflectorMatrices.length; i++) {
+        reflInst.setMatrixAt(i, reflectorMatrices[i]);
+      }
+      reflInst.instanceMatrix.needsUpdate = true;
+      this.worldGroup.add(reflInst);
+    }
+
+    // Skyline gedung tinggi di sekeliling horizon (dijamin bebas jalan!)
+    for (let i = 0; i < 48; i++) {
       const ang = Math.random() * Math.PI * 2;
       const dist = 260 + Math.random() * 440;
       const bx = Math.cos(ang) * dist;
@@ -1331,7 +1566,9 @@ export class Drive3DEngine {
     let windowGlow = 0.04;
     let poolAlpha = 0;
 
+    let period = "day";
     if (h >= 19 || h < 5.3) {
+      period = "night";
       // Malam Jakarta yang atmosferik & tetap jelas terbaca
       this._updateSkyGradient("#020617", "#0f172a", "#1e293b", "night");
       fogHex = 0x162033;
@@ -1340,10 +1577,11 @@ export class Drive3DEngine {
       hemiIntensity = 0.56;
       fogDensity = 0.0019;
       isNight = true;
-      windowGlow = 1.35;
-      poolAlpha = 0.62;
-      this.starMat.opacity = 0.78;
+      windowGlow = 1.45;
+      poolAlpha = 0.65;
+      this.starMat.opacity = 0.82;
     } else if (h >= 16.6 && h < 19) {
+      period = "golden";
       // Golden Hour / Senja Jakarta Utara
       this._updateSkyGradient("#1e3a8a", "#c2410c", "#fdba74", "golden");
       fogHex = 0xd98a5f;
@@ -1352,10 +1590,11 @@ export class Drive3DEngine {
       hemiIntensity = 0.7;
       fogDensity = 0.0016;
       isNight = h >= 17.8;
-      windowGlow = 0.7;
+      windowGlow = 0.78;
       poolAlpha = isNight ? 0.42 : 0.14;
       this.starMat.opacity = h >= 18.2 ? 0.3 : 0;
     } else if (h >= 5.3 && h < 7.2) {
+      period = "dawn";
       // Pagi / Fajar
       this._updateSkyGradient("#38bdf8", "#93c5fd", "#fde68a", "dawn");
       fogHex = 0xe8d5b7;
@@ -1366,11 +1605,18 @@ export class Drive3DEngine {
       poolAlpha = 0.1;
       this.starMat.opacity = 0;
     } else {
+      period = "day";
       // Siang Cerah
       this._updateSkyGradient("#0284c7", "#7dd3fc", "#e0f2fe", "day");
       fogHex = 0xdbeafe;
       this.starMat.opacity = 0;
     }
+
+    this.postfx.setGradingPreset(period);
+    this.reflMat.uniforms.uOpacity.value = isNight ? 0.32 : period === "golden" ? 0.2 : 0.11;
+    this.reflMat.uniforms.uTime.value = nowSec;
+    this.lampShaftMat.uniforms.uIntensity.value = isNight ? 0.22 : period === "golden" ? 0.06 : 0;
+    this.lampShaftMat.uniforms.uTime.value = nowSec;
 
     this.scene.background.setHex(fogHex);
     this.scene.fog.color.setHex(fogHex);
@@ -1389,7 +1635,14 @@ export class Drive3DEngine {
     const headPower = isNight ? 2.4 : 0;
     const beamAlpha = isNight ? 0.56 : 0;
     for (const l of this.playerVehicle.headLights) l.intensity = headPower;
-    for (const c of this.playerVehicle.headCones) c.material.opacity = beamAlpha;
+    for (const c of this.playerVehicle.headCones) {
+      if (c.material.uniforms?.uIntensity) {
+        c.material.uniforms.uIntensity.value = isNight ? 0.28 : 0;
+        c.material.uniforms.uTime.value = nowSec;
+      } else {
+        c.material.opacity = beamAlpha;
+      }
+    }
     for (const bm of this.lampGlowMats) {
       bm.color.setHex(isNight ? 0xfef08a : 0xcbd5e1);
     }
@@ -1624,6 +1877,43 @@ export class Drive3DEngine {
     this.camera.updateProjectionMatrix();
 
     this._drawMinimap(lng, lat, bearing, routeCoords, mission);
-    this.renderer.render(this.scene, this.camera);
+
+    // Pass 1: Planar Reflection mirror kamera terhadap permukaan aspal jalan (y = 0.14)
+    if (this.ultraGfx && this.reflGroup && this.reflRT && this.reflCam) {
+      const mirrorY = 0.14;
+      this.reflCam.fov = this.camera.fov;
+      this.reflCam.aspect = this.camera.aspect;
+      this.reflCam.near = this.camera.near;
+      this.reflCam.far = this.camera.far;
+      this.reflCam.position.set(
+        this.camera.position.x,
+        2 * mirrorY - this.camera.position.y,
+        this.camera.position.z
+      );
+
+      this.camera.updateMatrixWorld();
+      const lookDir = this._tmpReflDir || (this._tmpReflDir = new THREE.Vector3());
+      const target = this._tmpReflTarget || (this._tmpReflTarget = new THREE.Vector3());
+      this.camera.getWorldDirection(lookDir);
+      target.copy(this.camera.position).addScaledVector(lookDir, 40);
+      target.y = 2 * mirrorY - target.y;
+
+      this.reflCam.up.set(0, 1, 0);
+      this.reflCam.lookAt(target);
+      this.reflCam.updateProjectionMatrix();
+
+      this.reflGroup.visible = false;
+      this.renderer.setRenderTarget(this.reflRT);
+      this.renderer.render(this.scene, this.reflCam);
+      this.renderer.setRenderTarget(null);
+      this.reflGroup.visible = true;
+    }
+
+    // Pass 2: Render utama melalui PostFX (Emissive Bloom + ACES + Color Grading)
+    if (this.postfx) {
+      this.postfx.render(this.scene, this.camera);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 }
